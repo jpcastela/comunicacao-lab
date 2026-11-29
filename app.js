@@ -80,6 +80,7 @@ const AUTO_LBL = { E: 'bipupilar', F: 'linha média facial', C1: 'comissura', C2
 const colOf = k => k === 'E' || k === 'F' ? '#ffffff' : k === 'S1' || k === 'S2' ? '#ffd84a' : GROUPS[KEY_G[k]].col;
 const letterOf = k => k === 'E' || k === 'F' ? '' : k === 'S1' || k === 'S2' ? '↔' : GROUPS[KEY_G[k]].letter;
 const TARGET = '#b6f36a';
+const PHOTO_BG = '#777777'; // cinzento neutro 18%: à volta das fotos na app (o PowerPoint mantém o fundo preto do template)
 
 const INFO_FIELDS = [['paciente', 'Paciente'], ['codigo', 'Código do paciente', 'usado ao anonimizar'], ['pedido', 'Pedido'], ['tratamento', 'Tratamento'], ['arcada', 'Arcada'], ['material', 'Material'], ['ndentes', 'Número de Dentes']];
 const CONS = [['cor', 'Cor', ''], ['forma', 'Forma Dentes', 'Manter'], ['largura', 'Largura Dentes', 'Manter'], ['bordo', 'Posição Bordo Incisal IC', 'Manter'], ['margem', 'Posição Margem Cervical IC', 'Manter'], ['dvo', 'DVO', 'Manter'], ['linhaMedia', 'Linha média', ''], ['corredor', 'Corredor Bucal', ''], ['plano', 'Plano Oclusal', ''], ['suporte', 'Suporte Labial', ''], ['notas', 'Notas', '']];
@@ -634,7 +635,7 @@ function renderPhoto(s, id, mode = 'plain', o = {}) {
   if (!p || !img) return null;
   const k = o.maxW ? Math.min(1, o.maxW / p.W) : 1, c = document.createElement('canvas');
   c.width = Math.round(p.W * k); c.height = Math.round(p.H * k);
-  const ctx = c.getContext('2d'); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height); ctx.scale(k, k); ctx.imageSmoothingQuality = 'high';
+  const ctx = c.getContext('2d'); ctx.fillStyle = o.bg || PHOTO_BG; ctx.fillRect(0, 0, c.width, c.height); ctx.scale(k, k); ctx.imageSmoothingQuality = 'high';
   drawLeveled(ctx, img, p, slot);
   if (o.anon && slot.face && p.pts?.E && p.icPx) { const D = toDisp(p.pts.E, p), w = p.icPx * 3.1, h = (p.irisPx || p.icPx / 3) * 1.9; ctx.fillStyle = '#000'; ctx.fillRect(D.x - w / 2, D.y - h / 2, w, h); }
   const lw = Math.max(2, p.W / 450) * (o.maxW && o.maxW < 500 ? 1.8 : 1);
@@ -652,12 +653,12 @@ function teethSvg(hl) {
   const q = P[hl] || [120, 30];
   return `<svg viewBox="0 0 240 64" aria-hidden="true"><path d="M8 18 Q120 2 232 18 L232 26 Q120 14 8 26Z" fill="#c96f7d" opacity=".55"/>
     ${T.map(t => `<rect x="${t.x0 + .6}" y="${t.top}" width="${t.x1 - t.x0 - 1.2}" height="${t.bot - t.top}" rx="3" fill="#efe9dc" stroke="#9a948a" stroke-width=".7"/>`).join('')}
-    <circle cx="${q[0]}" cy="${q[1]}" r="7" fill="none" stroke="#4fb3a5" stroke-width="2"/><circle cx="${q[0]}" cy="${q[1]}" r="2.6" fill="#4fb3a5"/></svg>`;
+    <circle cx="${q[0]}" cy="${q[1]}" r="7" fill="none" stroke="#ff6a3d" stroke-width="2"/><circle cx="${q[0]}" cy="${q[1]}" r="2.6" fill="#ff6a3d"/></svg>`;
 }
 function profileSvg(hl) {
   const P = { PN: [92, 50], CM: [84, 60], SN: [78, 64], LS: [83, 78], LI: [81, 93], PG: [80, 117], ME: [69, 130] }, q = P[hl] || [80, 80];
   return `<svg viewBox="0 0 120 140" aria-hidden="true" style="width:72px"><path d="M58 0 C64 12 66 26 70 36 L92 50 L84 60 L78 64 C80 68 84 73 83 78 C82 82 76 84 76 86 C78 88 82 90 81 93 C80 98 74 100 72 103 C76 108 81 112 80 117 C79 124 75 129 69 130 C60 132 52 134 44 140" fill="none" stroke="#ccc" stroke-width="2.2"/>
-    <circle cx="${q[0]}" cy="${q[1]}" r="7" fill="none" stroke="#4fb3a5" stroke-width="2"/><circle cx="${q[0]}" cy="${q[1]}" r="2.6" fill="#4fb3a5"/></svg>`;
+    <circle cx="${q[0]}" cy="${q[1]}" r="7" fill="none" stroke="#ff6a3d" stroke-width="2"/><circle cx="${q[0]}" cy="${q[1]}" r="2.6" fill="#ff6a3d"/></svg>`;
 }
 const diagram = k => NEED[k]?.g === 'prof' ? profileSvg(k) : teethSvg(k);
 
@@ -1020,7 +1021,7 @@ function setupCanvas() {
 function draw() {
   const cv = $('#cv'); if (!cv || !ED.slot || !ED.view) return;
   const { s, p, slot, img } = curP(), v = ED.view, d = ED.dpr, ctx = cv.getContext('2d');
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = PHOTO_BG; ctx.fillRect(0, 0, cv.width, cv.height);
   if (!img) return;
   ctx.setTransform(d * v.s, 0, 0, d * v.s, -v.x * v.s * d, -v.y * v.s * d); ctx.imageSmoothingQuality = 'high';
   drawLeveled(ctx, img, p, slot);
@@ -1134,7 +1135,7 @@ function renderSide() {
   const ks = needKeys(slot), done = ks.filter(k => p.moved?.[k]).length;
   el.innerHTML = `<div class="card"><h2>Pontos <small>${done}/${ks.length} · toque num ponto para o (re)colocar</small></h2>${groupsHtml}</div>
     <div class="card"><h2>Medições desta foto</h2>${rows.length ? `<table class="mini">${rows.map(r => { const st = statusOf(r);
-      return `<tr><td style="width:26px"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span></td><td><b>${esc(r.crit)}</b><br><span class="muted">${esc(r.measured)}</span>${r.prop ? `<br><span style="color:#9be8dc">${esc(cap(r.prop))}</span>` : ''}</td></tr>`; }).join('')}</table>`
+      return `<tr><td style="width:26px"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span></td><td><b>${esc(r.crit)}</b><br><span class="muted">${esc(r.measured)}</span>${r.prop ? `<br><span style="color:var(--accent-t)">${esc(cap(r.prop))}</span>` : ''}</td></tr>`; }).join('')}</table>`
       : '<p class="small muted" style="margin:0">Aparecem quando os pontos de um grupo estiverem todos colocados.</p>'}</div>
     <div class="card"><h2>Ajustes</h2>
       ${slot.face ? `<label class="fld"><span>Nivelamento pela bipupilar: ${fmt((p.rot || 0) * 180 / Math.PI)}°${p.det === 'ok' ? ' (automático)' : ''}</span><input type="range" min="-15" max="15" step="0.1" value="${((p.rot || 0) * 180 / Math.PI).toFixed(1)}" data-rot></label>
@@ -1316,7 +1317,7 @@ function buildPres(s, o) {
         sl.addText(c.rows.flatMap(([l, v], i) => [{ text: `${l}: `, options: { bold: true } }, { text: v, options: { breakLine: i < c.rows.length - 1 } }]),
           { x: .76, y: 2, w: 12.7, h: 8.3, fontFace: FONT, fontSize: 26, color: WHITE, valign: 'top', paraSpaceAfter: 22, isTextBox: true });
       } else if (it.kind === 'photo') {
-        const c = renderPhoto(s, it.slot, it.mode, { anon: o.anon }), k = Math.min((SW - .4) / c.width, (SH - .4) / c.height), w = c.width * k, h = c.height * k;
+        const c = renderPhoto(s, it.slot, it.mode, { anon: o.anon, bg: '#000000' }), k = Math.min((SW - .4) / c.width, (SH - .4) / c.height), w = c.width * k, h = c.height * k;
         sl.addImage({ data: c.toDataURL('image/jpeg', .92), x: (SW - w) / 2, y: (SH - h) / 2, w, h, altText: `${slotOf(it.slot).t}${it.mode === 'lines' ? ' — linhas de referência' : it.mode === 'sim' ? ' — simulação da posição alvo' : ''}` });
       } else if (it.kind === 'summary') {
         sl.addText(`Análise${it.part ? ` (${it.part})` : ''}`, { x: .6, y: .35, w: 13, h: .9, fontFace: FONT, fontSize: 34, bold: true, color: WHITE, isTextBox: true });
