@@ -1,0 +1,1472 @@
+// Comunicação Lab — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
+
+// ================= utilitários =================
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (v, d = 1) => Number(v).toLocaleString('pt-PT', { minimumFractionDigits: d, maximumFractionDigits: d });
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const mix = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const parseNum = v => { if (v == null || v === '') return null; const n = parseFloat(String(v).replace(',', '.')); return isNaN(n) ? null : n; };
+const today = () => new Date().toISOString().slice(0, 10);
+const fmtDate = d => new Date(d).toLocaleDateString('pt-PT', { day: '2-digit', month: 'short', year: 'numeric' });
+const coarse = matchMedia('(pointer: coarse)').matches;
+const Q = left => left ? '2Q' : '1Q';
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+
+// ================= protocolo fotográfico =================
+const SLOTS = [
+  { id: 'rep', t: 'Face — boca fechada', d: 'DVO pelos terços da face', face: true, exp: 'fechada' },
+  { id: 'entre', t: 'Face — repouso / boca semiaberta', d: 'posição do bordo incisal do IC', face: true, exp: 'semi', groups: ['rest'] },
+  { id: 'sorA', t: 'Face — sorriso máximo', d: 'margem cervical do IC e corredores bucais', face: true, exp: 'sorriso', lines: true, groups: ['lm', 'pl', 'cb', 'smile'] },
+  { id: 'afast', t: 'Face — com afastadores, dentes em oclusão', d: 'linha média, plano oclusal e proporções dentárias', face: true, exp: 'afast', lines: true, groups: ['lm', 'pl', 'teeth'] },
+  { id: 'cuRep', t: 'Close-up — repouso' },
+  { id: 'cuSor', t: 'Close-up — sorriso' },
+  { id: 'ioF', t: 'Intraoral — frontal' },
+  { id: 'ioE', t: 'Intraoral — lateral esquerda' },
+  { id: 'ioD', t: 'Intraoral — lateral direita' },
+  { id: 'pRep', t: 'Perfil direito — boca fechada', d: 'suporte labial: ângulo nasolabial e linha E', profile: true, exp: 'perfilD', lines: true, groups: ['prof'] },
+  { id: 'pSorD', t: 'Perfil direito — sorriso', profile: true, exp: 'perfilD' },
+  { id: 'pSorE', t: 'Perfil esquerdo — sorriso', profile: true, exp: 'perfilE' },
+];
+const slotOf = id => SLOTS.find(s => s.id === id);
+const slotNum = id => SLOTS.findIndex(s => s.id === id) + 1;
+const CAT_LBL = { fechada: 'face de boca fechada', semi: 'face em repouso / boca semiaberta', sorriso: 'face a sorrir', afast: 'face com afastadores', perfilD: 'perfil direito', perfilE: 'perfil esquerdo' };
+
+// grupos de pontos: need = pontos que o utilizador marca (guiado); auto = colocados pela deteção facial
+const GROUPS = {
+  lm: { t: 'Linha média dentária', letter: 'L', col: '#35d0ff', auto: [], need: [
+    ['M1', 'LM topo', 'Linha média — topo', 'Toque na papila / contacto mais cervical entre 11 e 21.'],
+    ['M2', 'LM base', 'Linha média — base', 'Toque na ameia incisal entre 11 e 21.']] },
+  pl: { t: 'Plano oclusal', letter: 'P', col: '#ff5fa2', auto: [], need: [
+    ['P1', '13', 'Cúspide do 13', 'Toque na ponta da cúspide do 13 (à esquerda na imagem).'],
+    ['P2', '23', 'Cúspide do 23', 'Toque na ponta da cúspide do 23 (à direita na imagem).']] },
+  cb: { t: 'Corredor bucal', letter: 'C', col: '#7be36b', auto: ['C1', 'C2'], need: [
+    ['D1', 'último 1Q', 'Último dente visível — 1Q', 'Toque na face vestibular mais lateral do último dente visível à esquerda na imagem (lado direito do paciente).'],
+    ['D2', 'último 2Q', 'Último dente visível — 2Q', 'Toque na face vestibular mais lateral do último dente visível à direita na imagem.']] },
+  rest: { t: 'Exposição em repouso', letter: 'R', col: '#c58bff', auto: ['RL'], need: [
+    ['RI', 'bordo IC', 'Bordo incisal do IC', 'Toque no bordo incisal do 11 (ou do 21) visível em repouso.']] },
+  smile: { t: 'Exposição no sorriso', letter: 'S', col: '#c58bff', auto: ['SL'], need: [
+    ['SZ', 'zénite 11', 'Zénite gengival do 11', 'Toque no ponto mais apical da margem gengival do 11.'],
+    ['SI', 'bordo 11', 'Bordo incisal do 11', 'Toque no ponto médio do bordo incisal do 11.']] },
+  teeth: { t: 'Dentes anteriores', letter: 'D', col: '#ffb347', auto: [], need: [
+    ['T0', '13 dist.', 'Face distal do 13', 'Toque no limite distal visível do 13 (à esquerda na imagem).'],
+    ['T1', '13|12', 'Contacto 13 | 12', 'Toque no ponto de contacto entre 13 e 12.'],
+    ['T2', '12|11', 'Contacto 12 | 11', 'Toque no ponto de contacto entre 12 e 11.'],
+    ['T3', '11|21', 'Contacto 11 | 21', 'Toque no ponto de contacto entre 11 e 21.'],
+    ['T4', '21|22', 'Contacto 21 | 22', 'Toque no ponto de contacto entre 21 e 22.'],
+    ['T5', '22|23', 'Contacto 22 | 23', 'Toque no ponto de contacto entre 22 e 23.'],
+    ['T6', '23 dist.', 'Face distal do 23', 'Toque no limite distal visível do 23 (à direita na imagem).'],
+    ['Z1', 'zén. 11', 'Zénite do 11', 'Toque no ponto mais apical da margem gengival do 11.'],
+    ['I1', 'bordo 11', 'Bordo incisal do 11', 'Toque no ponto médio do bordo incisal do 11.'],
+    ['Z2', 'zén. 21', 'Zénite do 21', 'Toque no ponto mais apical da margem gengival do 21.'],
+    ['I2', 'bordo 21', 'Bordo incisal do 21', 'Toque no ponto médio do bordo incisal do 21.']] },
+  prof: { t: 'Perfil', letter: 'F', col: '#ff8a5c', auto: [], need: [
+    ['PN', 'Prn', 'Ponta do nariz', 'Toque no ponto mais anterior do nariz (pronasal).'],
+    ['CM', 'Cm', 'Columela', 'Toque no ponto mais anterior da columela, logo acima do subnasal.'],
+    ['SN', 'Sn', 'Subnasal', 'Toque no ponto onde a columela encontra o lábio superior.'],
+    ['LS', 'Ls', 'Lábio superior', 'Toque no ponto mais anterior do lábio superior.'],
+    ['LI', 'Li', 'Lábio inferior', 'Toque no ponto mais anterior do lábio inferior.'],
+    ['PG', "Pog'", 'Pogónio mole', 'Toque no ponto mais anterior do mento.'],
+    ['ME', "Me'", 'Mento mole', 'Toque no ponto mais inferior do contorno do mento.']] },
+};
+const NEED = {};
+for (const [g, G] of Object.entries(GROUPS)) for (const [k, lbl, name, ins] of G.need) NEED[k] = { g, lbl, name, ins };
+const KEY_G = { ...Object.fromEntries(Object.entries(NEED).map(([k, v]) => [k, v.g])), C1: 'cb', C2: 'cb', RL: 'rest', SL: 'smile' };
+const AUTO_LBL = { E: 'bipupilar', F: 'linha média facial', C1: 'comissura', C2: 'comissura', RL: 'lábio sup.', SL: 'lábio sup.', S1: 'escala', S2: 'escala' };
+const colOf = k => k === 'E' || k === 'F' ? '#ffffff' : k === 'S1' || k === 'S2' ? '#ffd84a' : GROUPS[KEY_G[k]].col;
+const letterOf = k => k === 'E' || k === 'F' ? '' : k === 'S1' || k === 'S2' ? '↔' : GROUPS[KEY_G[k]].letter;
+const TARGET = '#b6f36a';
+
+const INFO_FIELDS = [['paciente', 'Paciente'], ['codigo', 'Código do paciente', 'usado ao anonimizar'], ['pedido', 'Pedido'], ['tratamento', 'Tratamento'], ['arcada', 'Arcada'], ['material', 'Material'], ['ndentes', 'Número de Dentes']];
+const CONS = [['cor', 'Cor', ''], ['forma', 'Forma Dentes', 'Manter'], ['largura', 'Largura Dentes', 'Manter'], ['bordo', 'Posição Bordo Incisal IC', 'Manter'], ['margem', 'Posição Margem Cervical IC', 'Manter'], ['dvo', 'DVO', 'Manter'], ['linhaMedia', 'Linha média', ''], ['corredor', 'Corredor Bucal', ''], ['plano', 'Plano Oclusal', ''], ['suporte', 'Suporte Labial', ''], ['notas', 'Notas', '']];
+const VITA = ['BL1', 'BL2', 'BL3', 'BL4', 'A1', 'A2', 'A3', 'A3.5', 'A4', 'B1', 'B2', 'B3', 'B4', 'C1', 'C2', 'C3', 'C4', 'D2', 'D3', 'D4'];
+const ESQUEMAS = ['Proteção mútua (guia canina)', 'Função de grupo', 'Oclusão balanceada bilateral', 'Manter atual'];
+const DEFAULT_PHRASES = ['Peço vídeo validação sff', 'Utilizar valores de inclinação condilar e ângulo de Bennett no articulador para bruxómanos'];
+
+const RULES = {
+  lmMm: [2, 'Linha média: desvio (mm)'], lmDeg: [5, 'Linha média: inclinação (°)'], plDeg: [3, 'Plano oclusal: inclinação (°)'],
+  cbMax: [15, 'Corredor bucal total máximo (%)'], cbMin: [0, 'Corredor bucal total mínimo (%) — preferência clínica'],
+  restTol: [1, 'Exposição em repouso: tolerância ao alvo (mm)'], ging: [3, 'Exposição gengival no sorriso (mm)'],
+  whMin: [75, 'IC largura/altura mínima (%)'], whMax: [85, 'IC largura/altura máxima (%)'],
+  lcMin: [60, 'Lateral/central mínimo (%)'], lcMax: [75, 'Lateral/central máximo (%)'],
+  symW: [2, 'Assimetria de largura 11/21 (mm)'], symZ: [1, 'Desnível de margens 11/21 (mm) — critério clínico'], symI: [1, 'Desnível de bordos 11/21 (mm) — critério clínico'],
+  nlMin: [90, 'Ângulo nasolabial mínimo (°)'], nlMax: [110, 'Ângulo nasolabial máximo (°)'], eTol: [2, 'Linha E: tolerância (mm) — critério clínico'],
+  terTol: [10, 'Terços faciais: diferença tolerada (%) — critério clínico'],
+};
+const IRIS_MM = 11.7;     // diâmetro horizontal médio da íris
+const MAX_SIDE = 2400;
+// limiares de classificação automática e de qualidade (calibrados com fotos de protocolo)
+const CLS = { prof: 0.55, closedGap: 0.06, retrGap: 0.30, retrSmile: 0.45, semiJaw: 0.12, maxSmileW: 2.0, blur: 60, yawWarn: 0.12, backdrop: 0.8, minSide: 800 };
+
+// ================= estado =================
+const S = { c: null, step: 'caso', imgs: new Map(), settings: { rules: {}, phrases: [...DEFAULT_PHRASES], exp: { sim: true, summary: true, anon: false } }, cmp: null };
+const sess = () => S.c.sessions[S.c.si];
+const bk = (sid, slot, cid = S.c.id) => `${cid}|${sid}|${slot}`;
+const imgOf = (s, slot) => S.imgs.get(bk(s.id, slot));
+const rule = k => { const v = parseNum(S.settings.rules[k]); return v ?? RULES[k][0]; };
+
+// ================= armazenamento local (IndexedDB) =================
+const DB = {
+  db: null, mem: null,
+  async open() {
+    try {
+      this.db = await new Promise((res, rej) => {
+        const r = indexedDB.open('comunicacao-lab', 1);
+        r.onupgradeneeded = () => { for (const s of ['cases', 'blobs', 'settings']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
+        r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+      });
+    } catch (e) { console.error(e); this.mem = { cases: new Map(), blobs: new Map(), settings: new Map() }; toast('Este navegador não permite guardar dados: o trabalho perde-se ao fechar a página', 'bad'); }
+  },
+  req(store, mode, fn) {
+    if (this.mem) return Promise.resolve(fn(this.mem[store]));
+    return new Promise((res, rej) => {
+      const t = this.db.transaction(store, mode), r = fn(t.objectStore(store));
+      t.oncomplete = () => res(r?.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+    });
+  },
+  get(s, k) { return this.req(s, 'readonly', st => this.mem ? st.get(k) : st.get(k)); },
+  put(s, k, v) { return this.req(s, 'readwrite', st => this.mem ? void st.set(k, v) : st.put(v, k)); },
+  del(s, k) { return this.req(s, 'readwrite', st => this.mem ? void st.delete(k) : st.delete(k)); },
+  all(s) { return this.req(s, 'readonly', st => this.mem ? [...st.values()] : st.getAll()); },
+  keys(s) { return this.req(s, 'readonly', st => this.mem ? [...st.keys()] : st.getAllKeys()); },
+};
+const strip = o => JSON.parse(JSON.stringify(o));
+let saveT = null;
+function save() {
+  if (!S.c) return;
+  $('#saveState').textContent = 'A guardar…';
+  clearTimeout(saveT);
+  saveT = setTimeout(async () => {
+    S.c.updated = Date.now();
+    try { await DB.put('cases', S.c.id, strip(S.c)); $('#saveState').textContent = 'Guardado ✓'; }
+    catch (e) { console.error(e); $('#saveState').textContent = 'Erro ao guardar'; toast('Não foi possível guardar o caso neste dispositivo (espaço cheio?)', 'bad'); }
+  }, 400);
+}
+const saveSettings = () => DB.put('settings', 'main', strip(S.settings)).catch(console.error);
+
+function newSession(n, prev) {
+  return { id: uid(), name: `Prova ${n}`, date: today(), photos: {}, decisions: {}, cons: {}, manual: {},
+    cor: prev?.cor || '', dvo: { mode: '', mm: '' }, func: { ...(prev?.func || {}) } };
+}
+function newCase() { return { id: uid(), created: Date.now(), updated: Date.now(), info: { sexo: '', idade: '', alvo: '' }, sessions: [newSession(1)], si: 0 }; }
+async function loadSessionImgs(s, c = S.c) {
+  await Promise.all(Object.keys(s.photos).map(async slot => {
+    const k = bk(s.id, slot, c.id); if (S.imgs.has(k)) return;
+    const b = await DB.get('blobs', k).catch(() => null);
+    if (b) S.imgs.set(k, await createImageBitmap(b));
+  }));
+}
+
+// ================= avisos e diálogos =================
+function toast(msg, kind = '') {
+  const t = document.createElement('div'); t.className = 'toast ' + kind; t.textContent = msg; $('#toasts').append(t);
+  setTimeout(() => t.classList.add('out'), 3800); setTimeout(() => t.remove(), 4300);
+}
+const dlg = $('#dlg');
+dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+function openDlg(html, narrow = false) { dlg.className = narrow ? 'narrow' : ''; dlg.innerHTML = html; dlg.returnValue = ''; if (!dlg.open) dlg.showModal(); return dlg; }
+function ask(msg, ok = 'Confirmar', danger = false, input = null) {
+  return new Promise(res => {
+    openDlg(`<form method="dialog" class="dlg"><p style="margin-top:0">${esc(msg)}</p>${input != null ? `<input id="askIn" value="${esc(input)}">` : ''}
+      <div class="acts" style="justify-content:flex-end"><button value="no">Cancelar</button><button value="yes" class="primary ${danger ? 'danger' : ''}">${esc(ok)}</button></div></form>`, true);
+    dlg.onclose = () => { dlg.onclose = null; const v = $('#askIn')?.value; res(dlg.returnValue === 'yes' ? (input != null ? v : true) : (input != null ? null : false)); };
+    setTimeout(() => $('#askIn')?.focus(), 50);
+  });
+}
+
+// ================= deteção facial (local) =================
+let landmarker = null;
+const detReady = (async () => {
+  try {
+    // LAB_CFG (versão publicada): bibliotecas pela CDN permitida e ficheiros binários publicados junto à página
+    const CFG = window.LAB_CFG || {}, here = p => new URL(p, location.href).href;
+    const V = await import(CFG.vision || './vendor/vision_bundle.js');
+    const fs = CFG.wasmLoader ? { wasmLoaderPath: CFG.wasmLoader, wasmBinaryPath: here(CFG.wasmBinary) }
+      : await V.FilesetResolver.forVisionTasks(here('./vendor/wasm'));
+    landmarker = await V.FaceLandmarker.createFromOptions(fs, {
+      baseOptions: { modelAssetPath: here(CFG.model || './vendor/face_landmarker.task'), delegate: 'CPU' },
+      runningMode: 'IMAGE', numFaces: 1, outputFaceBlendshapes: true });
+    return true;
+  } catch (e) { console.error(e); return false; }
+})();
+
+function analyze(img, W, H) {
+  if (!landmarker) return null;
+  let r; try { r = landmarker.detect(img); } catch (e) { console.error(e); return null; }
+  const lm = r.faceLandmarks?.[0]; if (!lm || lm.length < 478) return null;
+  const L = i => ({ x: lm[i].x * W, y: lm[i].y * H });
+  const bs = {}; for (const c of r.faceBlendshapes?.[0]?.categories || []) bs[c.categoryName] = c.score;
+  const irisPx = (dist(L(469), L(471)) + dist(L(474), L(476))) / 2;
+  const open = Math.min(dist(L(159), L(145)), dist(L(386), L(374))) / irisPx;
+  const icPx = dist(L(133), L(362));
+  let a = L(468), b = L(473);
+  if (open < .35) { a = mix(L(33), L(133), .5); b = mix(L(362), L(263), .5); } // olhos fechados: centro pelos cantos
+  if (a.x > b.x) [a, b] = [b, a];
+  let c1 = L(61), c2 = L(291); if (c1.x > c2.x) [c1, c2] = [c2, c1];
+  let k1 = L(234), k2 = L(454); if (k1.x > k2.x) [k1, k2] = [k2, k1];
+  const feat = { yaw: (L(1).x - (k1.x + k2.x) / 2) / Math.max(1, k2.x - k1.x) * 2, lipGap: dist(L(13), L(14)) / Math.max(1, dist(c1, c2)),
+    mouthW: dist(c1, c2) / Math.max(1, icPx), smile: ((bs.mouthSmileLeft || 0) + (bs.mouthSmileRight || 0)) / 2, jaw: bs.jawOpen || 0, open };
+  return { L, rot: Math.atan2(b.y - a.y, b.x - a.x), irisPx, icPx, open, a, b, c1, c2, feat };
+}
+function classify(f) {
+  if (!f) return null;
+  if (Math.abs(f.yaw) > CLS.prof) return f.yaw > 0 ? 'perfilD' : 'perfilE';
+  if (f.lipGap < CLS.closedGap) return 'fechada';
+  if (f.lipGap > CLS.retrGap) return f.smile < CLS.retrSmile ? 'semi' : 'afast'; // afastadores: boca muito aberta e comissuras puxadas
+  if (f.smile < CLS.retrSmile && f.jaw > CLS.semiJaw) return 'semi';
+  return 'sorriso';
+}
+// Perfis não são detetados pelo modelo facial: reconhecem-se pelo fundo escuro do protocolo nos cantos superiores
+// e o lado para onde a face está virada pela posição da pele em relação ao cabelo.
+function profileGuess(img, W, H) {
+  const w = 160, h = Math.round(H * w / W), c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data, px = (x, y) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const lum = ([r, g, b]) => r * .299 + g * .587 + b * .114;
+  let dark = 0, n = 0; const cw = Math.round(w * .15), chh = Math.round(h * .15);
+  for (const x0 of [0, w - cw]) for (let y = 0; y < chh; y++) for (let x = x0; x < x0 + cw; x++) { n++; if (lum(px(x, y)) < 45) dark++; }
+  if (dark / n < CLS.backdrop) return null;
+  let sx = 0, sn = 0, fx = 0, fn = 0;
+  for (let y = Math.round(h * .25); y < h * .6; y++) for (let x = 0; x < w; x++) {
+    const p = px(x, y), [r, g, b] = p; if (lum(p) < 45) continue; fx += x; fn++;
+    if (r > 95 && g > 40 && b > 20 && r > g && r > b && r - g > 15 && r - b > 20) { sx += x; sn++; }
+  }
+  if (sn < fn * .08 || fn < 50) return null;
+  const off = (sx / sn - fx / fn) / w;
+  return Math.abs(off) < .02 ? null : off > 0 ? 'perfilD' : 'perfilE';
+}
+function sharpness(img, W, H) {
+  const w = 480, h = Math.round(H * w / W), c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) g[i] = d[i * 4] * .299 + d[i * 4 + 1] * .587 + d[i * 4 + 2] * .114;
+  let sum = 0, sum2 = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]; sum += l; sum2 += l * l; n++;
+  }
+  return sum2 / n - (sum / n) ** 2;
+}
+
+// ================= geometria =================
+function rotPt(q, p, ang) {
+  const cx = p.W / 2, cy = p.H / 2, c = Math.cos(ang), s = Math.sin(ang), x = q.x - cx, y = q.y - cy;
+  return { x: cx + x * c - y * s, y: cy + x * s + y * c };
+}
+const toDisp = (q, p) => rotPt(q, p, -(p.rot || 0)), toOrig = (q, p) => rotPt(q, p, p.rot || 0);
+const movedPts = p => Object.fromEntries(Object.entries(p.pts || {}).filter(([k]) => p.moved?.[k]));
+const groupOk = (p, g) => !!p && GROUPS[g].need.every(([k]) => p.moved?.[k]);
+const needKeys = slot => (slot.groups || []).flatMap(g => GROUPS[g].need.map(n => n[0]));
+function dispPts(p, slot) { const D = {}; for (const k in p.pts || {}) D[k] = slot.face ? toDisp(p.pts[k], p) : { ...p.pts[k] }; return D; }
+
+function mouthPts(c1, c2, up, lo) {
+  const w = dist(c1, c2), mid = mix(up, lo, .5), base = mix(c1, c2, .5);
+  const along = (t, dy = 0) => { const q = mix(c1, c2, t); return { x: q.x, y: q.y + (mid.y - base.y) + dy * w }; };
+  const P = { C1: { ...c1 }, C2: { ...c2 }, RL: { ...up }, SL: { ...up }, M1: mix(up, lo, .1), M2: mid, P1: along(.3), P2: along(.7), D1: along(.12), D2: along(.88),
+    RI: { x: up.x, y: up.y + w * .04 }, SZ: { x: up.x - w * .07, y: up.y + w * .02 }, SI: { x: up.x - w * .07, y: mid.y },
+    Z1: along(.44, -.09), I1: along(.44, .03), Z2: along(.56, -.09), I2: along(.56, .03), S1: along(.42, .12), S2: along(.5, .12) };
+  [.2, .3, .4, .5, .6, .7, .8].forEach((t, i) => P['T' + i] = along(t));
+  return P;
+}
+const calPts = p => p.calOn && p.pts?.S1 ? { S1: p.pts.S1, S2: p.pts.S2 } : {};
+function setupFace(p, A) {
+  p.rot = A.rot; p.irisPx = A.irisPx; p.icPx = A.icPx; p.open = A.open; p.det = 'ok'; p.feat = A.feat;
+  const L = A.L, mids = [168, 2, 0].map(i => toDisp(L(i), p));
+  const F = toOrig({ x: (mids[0].x + mids[1].x + mids[2].x) / 3, y: mids[0].y }, p); // perpendicular à bipupilar
+  const g = toDisp(L(9), p), sn = toDisp(L(2), p), me = toDisp(L(152), p);
+  p.thirds = { mid: sn.y - g.y, low: me.y - sn.y };
+  p.pts = { ...mouthPts(A.c1, A.c2, L(13), L(14)), ...movedPts(p), ...calPts(p), E: mix(A.a, A.b, .5), F };
+}
+function facePlaceholder(p) {
+  const P = (x, y) => ({ x: x * p.W, y: y * p.H });
+  Object.assign(p, { rot: 0, irisPx: null, icPx: null, open: 0, thirds: null });
+  p.pts = { ...mouthPts(P(.4, .62), P(.6, .62), P(.5, .6), P(.5, .64)), ...movedPts(p), ...calPts(p), E: P(.5, .38), F: P(.5, .3) };
+}
+function profilePlaceholder(p) {
+  const P = (x, y) => ({ x: x * p.W, y: y * p.H });
+  p.rot = 0;
+  p.pts = { PN: P(.6, .45), CM: P(.57, .5), SN: P(.55, .52), LS: P(.57, .58), LI: P(.56, .64), PG: P(.55, .72), ME: P(.5, .78), S1: P(.45, .5), S2: P(.55, .5), ...movedPts(p), ...calPts(p) };
+}
+
+// ================= escala =================
+const ownCal = p => p?.calOn && p.calMm > 0 && p.pts?.S1 ? p.calMm / Math.max(1, dist(p.pts.S1, p.pts.S2)) : null;
+function scaleRef(s) {
+  const ps = SLOTS.filter(o => o.face).map(o => ({ o, p: s.photos[o.id] })).filter(x => x.p && x.p.icPx);
+  const c = ps.find(x => ownCal(x.p)); if (c) return { icMm: c.p.icPx * ownCal(c.p), cal: true, src: c.o };
+  const best = ps.sort((a, b) => b.p.open - a.p.open)[0];
+  return best ? { icMm: best.p.icPx * IRIS_MM / best.p.irisPx, cal: false, src: best.o } : null;
+}
+function mmpxOf(p, slot, s) {
+  const own = ownCal(p);
+  if (slot.profile) {
+    if (own) return { mm: own, cal: true, how: 'calibrada nesta foto' };
+    const rep = s.photos.rep, r = rep?.thirds && mmpxOf(rep, slotOf('rep'), s);
+    if (r && p.moved?.SN && p.moved?.ME) { const px = Math.abs(p.pts.ME.y - p.pts.SN.y); if (px > 5) return { mm: rep.thirds.low * r.mm / px, cal: false, how: 'transferida da foto 1 pelo terço inferior' }; }
+    return null;
+  }
+  const r = scaleRef(s);
+  if (p.icPx && r) return { mm: r.icMm / p.icPx, cal: r.cal, how: r.cal ? `calibrada na foto ${slotNum(r.src.id)}` : `estimada pela íris (foto ${slotNum(r.src.id)})` };
+  if (own) return { mm: own, cal: true, how: 'calibrada nesta foto' };
+  return null;
+}
+
+// ================= medições =================
+function measure(p, slot, s) {
+  const sc = mmpxOf(p, slot, s), mm = sc?.mm ?? null, k = v => mm ? v * mm : null;
+  const m = { mm, cal: !!sc?.cal, D: dispPts(p, slot) }, D = m.D;
+  if (slot.profile) {
+    const ang = (o, a, b) => { const v1 = { x: a.x - o.x, y: a.y - o.y }, v2 = { x: b.x - o.x, y: b.y - o.y };
+      return Math.acos(clamp((v1.x * v2.x + v1.y * v2.y) / (Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y) || 1), -1, 1)) * 180 / Math.PI; };
+    m.nl = ang(D.SN, D.CM, D.LS);
+    const fwd = Math.sign(D.PN.x - D.SN.x) || 1, dx = D.PG.x - D.PN.x, dy = D.PG.y - D.PN.y, len = Math.hypot(dx, dy) || 1, sg = Math.sign(fwd * dy) || 1;
+    const e = X => ((X.x - D.PN.x) * dy - (X.y - D.PN.y) * dx) / len * sg; // >0 à frente da linha E
+    m.ls = k(e(D.LS)); m.li = k(e(D.LI)); m.fwd = fwd;
+    return m;
+  }
+  m.lmPx = (D.M1.x + D.M2.x) / 2 - D.F.x;                 // >0: desviada para o lado esquerdo do paciente (2Q)
+  m.lmMm = k(m.lmPx);
+  let top = D.M1, bot = D.M2; if (top.y > bot.y) [top, bot] = [bot, top];
+  m.lmDeg = Math.atan2(bot.x - top.x, bot.y - top.y) * 180 / Math.PI;
+  let l = D.P1, r = D.P2; if (l.x > r.x) [l, r] = [r, l];
+  m.plDeg = Math.atan2(r.y - l.y, r.x - l.x) * 180 / Math.PI; // >0: descai para o 2Q
+  m.plMm = k(Math.abs(r.y - l.y)); m.plMid = mix(l, r, .5);
+  const xs = [D.C1.x, D.D1.x, D.D2.x, D.C2.x].sort((a, b) => a - b), w = xs[3] - xs[0] || 1;
+  m.cbR = (xs[1] - xs[0]) / w * 100; m.cbL = (xs[3] - xs[2]) / w * 100; m.cbT = m.cbR + m.cbL;
+  m.restMm = k(D.RI.y - D.RL.y);                           // >0: bordo abaixo do lábio superior
+  const crown = D.SI.y - D.SZ.y;
+  m.gingMm = k(Math.max(0, D.SZ.y - D.SL.y));
+  m.expoPct = crown > 0 ? clamp((D.SI.y - D.SL.y) / crown, 0, 1) * 100 : null;
+  const t = [0, 1, 2, 3, 4, 5, 6].map(i => D['T' + i].x).sort((a, b) => a - b), wd = t.slice(1).map((x, i) => x - t[i]); // 13,12,11,21,22,23
+  let [z1, z2] = [D.Z1, D.Z2]; if (z1.x > z2.x) [z1, z2] = [z2, z1];
+  let [i1, i2] = [D.I1, D.I2]; if (i1.x > i2.x) [i1, i2] = [i2, i1];
+  m.tx = t; m.wd = wd;
+  m.wh11 = wd[2] / Math.max(1, i1.y - z1.y) * 100; m.wh21 = wd[3] / Math.max(1, i2.y - z2.y) * 100;
+  m.lcR = wd[1] / (wd[2] || 1) * 100; m.lcL = wd[4] / (wd[3] || 1) * 100; m.clR = wd[0] / (wd[1] || 1) * 100; m.clL = wd[5] / (wd[4] || 1) * 100;
+  m.w11 = k(wd[2]); m.w21 = k(wd[3]);
+  m.dW = k(wd[2] - wd[3]); m.dZ = k(z1.y - z2.y); m.dI = k(i1.y - i2.y); // dZ>0: margem do 21 mais apical; dI>0: 11 mais longo
+  return m;
+}
+
+// ================= referências da literatura e proposta =================
+function restTarget(info) {
+  const manual = parseNum(info.alvo); if (manual != null) return { v: manual, how: 'alvo definido manualmente' };
+  const age = parseNum(info.idade), parts = [], how = [];
+  if (info.sexo) { parts.push(info.sexo === 'M' ? 1.91 : 3.40); how.push(info.sexo === 'M' ? 'homens 1,91 mm' : 'mulheres 3,40 mm'); }
+  if (age != null) {
+    const [v, l] = age < 30 ? [3.37, '<30 anos 3,37 mm'] : age < 40 ? [1.58, '30–39 anos 1,58 mm'] : age < 50 ? [0.95, '40–49 anos 0,95 mm'] : age < 60 ? [0.46, '50–59 anos 0,46 mm'] : [0, '≥60 anos ≈0 mm'];
+    parts.push(v); how.push(l);
+  }
+  if (!parts.length) return null;
+  return { v: parts.reduce((a, b) => a + b, 0) / parts.length, how: how.join('; ') + (parts.length > 1 ? ' → alvo = média dos dois' : '') };
+}
+const rangeSev = (v, lo, hi) => v > hi ? 1 + (v - hi) / hi : v < lo ? 1 + (lo - v) / lo : Math.min(v - lo, hi - v) < 2 ? 0.8 : 0;
+const statusOf = r => r.todo ? 'na' : r.sev >= 1 ? 'bad' : r.sev >= 0.75 ? 'warn' : 'ok';
+const ICON = { ok: '✓', warn: '!', bad: '✕', na: '·' };
+const ST_LBL = { ok: 'dentro da referência', warn: 'no limite', bad: 'a corrigir', na: 'por medir' };
+
+function findings(s, info = S.c.info) {
+  const rows = [];
+  const mmS = (v, ap) => v == null ? 'sem escala' : ap + fmt(Math.abs(v)) + ' mm';
+  const get = (id, g) => {
+    const p = s.photos[id];
+    if (!p) return { todo: `falta a foto ${slotNum(id)} (${slotOf(id).t})` };
+    if (!groupOk(p, g)) return { todo: `marcar pontos na foto ${slotNum(id)}`, go: id };
+    return { m: measure(p, slotOf(id), s), src: id };
+  };
+  const pick = g => { const a = get('afast', g); if (a.m) return a; const b = get('sorA', g); return b.m ? b : a; };
+  const add = (key, crit, field, ref, refShort, r, fn) => {
+    const row = { key, crit, field, ref, refShort, src: r.src, todo: r.todo, go: r.go, measured: '', prop: '', sev: 0 };
+    if (r.m) Object.assign(row, fn(r.m, r.m.cal ? '' : '≈'));
+    rows.push(row);
+  };
+
+  add('lm', 'Linha média dentária', 'linhaMedia',
+    'Limiares de perceção por leigos: desvio ≥ 2 mm e inclinação ≥ 5° (Silva et al. 2013); a inclinação é menos tolerada do que o desvio paralelo (Kokich et al. 1999).',
+    'desvio ≥ 2 mm; inclinação ≥ 5°', pick('lm'), (m, ap) => {
+      const parts = [];
+      if (m.lmMm != null && Math.abs(m.lmMm) >= rule('lmMm')) parts.push(`desviar ${mmS(m.lmMm, ap)} para o ${Q(m.lmPx < 0)}`);
+      if (Math.abs(m.lmDeg) >= rule('lmDeg')) parts.push(`corrigir inclinação (${fmt(Math.abs(m.lmDeg))}°)`);
+      return { measured: `${m.lmMm == null ? 'desvio sem escala' : Math.abs(m.lmMm) < .05 ? 'sem desvio' : mmS(m.lmMm, ap) + ' para o ' + Q(m.lmPx > 0)}; inclinação ${fmt(Math.abs(m.lmDeg))}°`,
+        prop: parts.join(' e '), sev: Math.max(m.lmMm == null ? 0 : Math.abs(m.lmMm) / rule('lmMm'), Math.abs(m.lmDeg) / rule('lmDeg')) };
+    });
+
+  add('pl', 'Plano oclusal', 'plano', 'Inclinação até 2° é aceite; a partir de ≈ 3° é percetível por leigos (Silva et al. 2013).', 'inclinação ≥ 3°', pick('pl'), (m, ap) => {
+    const low = Q(m.plDeg > 0), high = Q(m.plDeg <= 0);
+    return { measured: `${fmt(Math.abs(m.plDeg))}° em relação à bipupilar` + (Math.abs(m.plDeg) >= .05 ? `, descai para o ${low}` : ''),
+      prop: Math.abs(m.plDeg) >= rule('plDeg') ? `corrigir tilt, está a descair para o ${low} (${fmt(Math.abs(m.plDeg))}°${m.plMm != null ? `; ${mmS(m.plMm, ap)} entre as cúspides dos caninos` : ''}): subir plano no ${low} e/ou descer no ${high}` : '',
+      sev: Math.abs(m.plDeg) / rule('plDeg') };
+  });
+
+  add('cb', 'Corredor bucal', 'corredor', 'Corredores mínimos são preferidos por leigos (Moore et al. 2005); acima de ≈ 15% o sorriso é avaliado como menos atrativo. Não há limite inferior definido na literatura.',
+    'total ≤ 15%', get('sorA', 'cb'), m => {
+      const pct = `${fmt(m.cbR, 0)}% no 1Q + ${fmt(m.cbL, 0)}% no 2Q`, asym = Math.abs(m.cbR - m.cbL) >= 3; let prop = '';
+      if (m.cbT > rule('cbMax')) prop = 'alargar arcada' + (asym ? `, especialmente no ${Q(m.cbL > m.cbR)}` : '') + `, para reduzir corredor (${pct})`;
+      else if (rule('cbMin') > 0 && m.cbT < rule('cbMin')) prop = 'estreitar arcada de ambos os lados' + (asym ? `, especialmente no ${Q(m.cbL < m.cbR)}` : '') + `, para aumentar corredor (${pct})`;
+      return { measured: `${fmt(m.cbT, 0)}% da largura do sorriso (${pct})`, prop, sev: Math.max(m.cbT / rule('cbMax'), rule('cbMin') > 0 ? rule('cbMin') / Math.max(.1, m.cbT) : 0) };
+    });
+
+  const tg = restTarget(info);
+  add('rest', 'Exposição do IC em repouso', 'bordo',
+    `Vig & Brundo 1978: homens 1,91 mm, mulheres 3,40 mm; <30 anos 3,37 · 30–39 1,58 · 40–49 0,95 · 50–59 0,46 · ≥60 ≈0 mm.${tg ? ` Neste caso: ${tg.how} (alvo ${fmt(tg.v)} mm).` : ' Indique sexo e idade no passo «Caso» para calcular o alvo.'}`,
+    tg ? `alvo ${fmt(tg.v)} mm (sexo/idade)` : 'sexo e idade por indicar', get('entre', 'rest'), (m, ap) => {
+      if (m.restMm == null) return { measured: 'sem escala' };
+      if (!tg) return { measured: `${ap}${fmt(m.restMm)} mm (sem alvo: indique sexo e idade)` };
+      const d = tg.v - m.restMm;
+      return { measured: `${ap}${fmt(m.restMm)} mm (alvo ${fmt(tg.v)} mm)`,
+        prop: Math.abs(d) >= rule('restTol') ? `${d > 0 ? 'alongar' : 'encurtar'} bordo incisal ${mmS(d, ap)} (exposição em repouso ${ap}${fmt(m.restMm)} mm; referência ${fmt(tg.v)} mm)` : '',
+        sev: Math.abs(d) / rule('restTol') };
+    });
+
+  add('smile', 'Exposição no sorriso', 'margem', 'O sorriso médio expõe 75–100% da coroa do IC (Tjan et al. 1984); exposição gengival de 3 mm é avaliada como pouco atrativa (Kokich et al. 2006).',
+    'gengiva < 3 mm', get('sorA', 'smile'), (m, ap) => {
+      const g = m.gingMm, cls = g > 0 || (g == null && m.expoPct >= 100) ? 'sorriso alto' : m.expoPct >= 75 ? 'sorriso médio' : 'sorriso baixo';
+      return { measured: (g > 0 ? `gengiva ${mmS(g, ap)}` : `${fmt(m.expoPct ?? 0, 0)}% da coroa do IC`) + ` — ${cls}`,
+        prop: g != null && g >= rule('ging') ? `exposição gengival de ${mmS(g, ap)} no sorriso máximo: rever posição da margem cervical / transição` : '',
+        sev: g == null ? 0 : g / rule('ging') };
+    });
+
+  const teeth = get('afast', 'teeth');
+  add('wh', 'Proporção largura/altura dos IC', 'forma', 'Ideal ≈ 78–80% (Ward 2001); intervalo habitualmente aceite 75–85%.', '75–85% (ideal 78–80%)', teeth, m => {
+    const avg = (m.wh11 + m.wh21) / 2;
+    return { measured: `11: ${fmt(m.wh11, 0)}% · 21: ${fmt(m.wh21, 0)}%`,
+      prop: avg > rule('whMax') ? `IC com largura/altura de ${fmt(avg, 0)}% (largos/curtos): alongar ou estreitar para ≈ 78–80%`
+        : avg < rule('whMin') ? `IC com largura/altura de ${fmt(avg, 0)}% (estreitos/longos): alargar ou encurtar para ≈ 78–80%` : '',
+      sev: rangeSev(avg, rule('whMin'), rule('whMax')) };
+  });
+  add('lc', 'Largura aparente lateral/central', 'largura', 'Vista frontal: proporção RED 70% (Ward 2001); 66% (Preston 1993); proporção áurea 62% (Levin 1978). Canino/lateral 84% (Preston 1993).',
+    'lateral 62–70% do central', teeth, m => {
+      const bad = [];
+      for (const [v, t] of [[m.lcR, '12'], [m.lcL, '22']]) if (v < rule('lcMin') || v > rule('lcMax'))
+        bad.push(`${t} com ${fmt(v, 0)}% da largura aparente do central: ${v < rule('lcMin') ? 'alargar' : 'estreitar'} (referência 62–70%)`);
+      return { measured: `12/11: ${fmt(m.lcR, 0)}% · 22/21: ${fmt(m.lcL, 0)}% (canino/lateral ${fmt(m.clR, 0)}% · ${fmt(m.clL, 0)}%)`, prop: bad.join('; '),
+        sev: Math.max(rangeSev(m.lcR, rule('lcMin'), rule('lcMax')), rangeSev(m.lcL, rule('lcMin'), rule('lcMax'))) };
+    });
+  add('symW', 'Simetria de largura 11/21', 'largura', 'Uma diferença de 2 mm na largura de um IC é detetada por dentistas e leigos (Kokich et al. 2006).', 'diferença < 2 mm', teeth, (m, ap) => ({
+    measured: m.dW == null ? 'sem escala' : `11: ${ap}${fmt(m.w11)} mm · 21: ${ap}${fmt(m.w21)} mm`,
+    prop: m.dW != null && Math.abs(m.dW) >= rule('symW') ? `igualar largura de 11 e 21 (${m.dW > 0 ? '11' : '21'} mais largo ${mmS(m.dW, ap)})` : '',
+    sev: m.dW == null ? 0 : Math.abs(m.dW) / rule('symW') }));
+  add('symZ', 'Margens cervicais 11/21', 'margem', 'Assimetrias de comprimento coronário são detetadas primeiro por ortodontistas (Kokich et al. 2006); o limiar de 1 mm é um critério clínico, ajustável.', 'desnível < 1 mm', teeth, (m, ap) => ({
+    measured: m.dZ == null ? 'sem escala' : Math.abs(m.dZ) < .05 ? 'niveladas' : `desnível ${mmS(m.dZ, ap)} (${m.dZ > 0 ? '21' : '11'} mais apical)`,
+    prop: m.dZ != null && Math.abs(m.dZ) >= rule('symZ') ? `nivelar margens cervicais de 11 e 21 (${m.dZ > 0 ? '21' : '11'} mais apical ${mmS(m.dZ, ap)})` : '',
+    sev: m.dZ == null ? 0 : Math.abs(m.dZ) / rule('symZ') }));
+  add('symI', 'Bordos incisais 11/21', 'bordo', 'O limiar de 1 mm é um critério clínico, ajustável (cf. Kokich et al. 2006).', 'desnível < 1 mm', teeth, (m, ap) => ({
+    measured: m.dI == null ? 'sem escala' : Math.abs(m.dI) < .05 ? 'nivelados' : `desnível ${mmS(m.dI, ap)} (${m.dI > 0 ? '11' : '21'} mais longo)`,
+    prop: m.dI != null && Math.abs(m.dI) >= rule('symI') ? `nivelar bordos incisais de 11 e 21 (${m.dI > 0 ? '11' : '21'} mais longo ${mmS(m.dI, ap)})` : '',
+    sev: m.dI == null ? 0 : Math.abs(m.dI) / rule('symI') }));
+
+  add('prof', 'Suporte labial (perfil)', 'suporte',
+    'Ângulo nasolabial: referência 102° (Legan & Burstone 1980), intervalo clínico habitual 90–110°. Linha E de Ricketts: lábio superior ≈ 4 mm e inferior ≈ 2 mm atrás da linha (adulto caucasiano). Sem calibração, a escala é transferida da foto 1 (valores em mm aproximados).',
+    'nasolabial 90–110°; linha E −4 / −2 mm', get('pRep', 'prof'), (m, ap) => {
+      const lo = rule('nlMin'), hi = rule('nlMax'), t = rule('eTol'), why = []; let up = 0;
+      if (m.nl > hi) { up++; why.push(`ângulo nasolabial obtuso (${fmt(m.nl, 0)}°)`); } else if (m.nl < lo) { up--; why.push(`ângulo nasolabial agudo (${fmt(m.nl, 0)}°)`); }
+      if (m.ls != null) {
+        if (m.ls < -4 - t) { up++; why.push(`lábio superior ${mmS(m.ls, ap)} atrás da linha E`); }
+        else if (m.ls > -4 + t) { up--; why.push(`lábio superior ${m.ls >= 0 ? `${mmS(m.ls, ap)} à frente da` : `só ${mmS(m.ls, ap)} atrás da`} linha E`); }
+      }
+      const eStr = v => v == null ? 'sem escala' : `${ap}${v < 0 ? '−' : '+'}${fmt(Math.abs(v))} mm`;
+      return { measured: `nasolabial ${fmt(m.nl, 0)}°; linha E: lábio sup. ${eStr(m.ls)}, inf. ${eStr(m.li)}`,
+        prop: up > 0 ? `aumentar suporte do lábio superior (${why.join('; ')}): vestibularizar dentes anteriores e/ou aumentar flange vestibular`
+          : up < 0 ? `reduzir suporte do lábio superior (${why.join('; ')})` : why.length ? `avaliar suporte labial — indicadores divergentes (${why.join('; ')})` : '',
+        sev: Math.max(rangeSev(m.nl, lo, hi), m.ls == null ? 0 : Math.abs(m.ls + 4) / t) };
+    });
+
+  const rp = s.photos.rep;
+  const dvo = { key: 'dvo', crit: 'Terços faciais (indicador de DVO)', field: 'dvo', src: 'rep', prop: '', sev: 0, measured: '',
+    ref: 'Proporção clássica dos terços faciais: terço inferior ≈ terço médio. Medição sobre tecidos moles com a boca fechada; é apenas indicativa e a DVO decide-se clinicamente.',
+    refShort: 'terço inferior ≈ médio', todo: !rp ? `falta a foto 1 (${slotOf('rep').t})` : !rp.thirds ? 'face não detetada na foto 1' : null };
+  if (!dvo.todo) {
+    const r = rp.thirds.low / rp.thirds.mid, d = (r - 1) * 100;
+    dvo.measured = `terço inferior = ${fmt(r * 100, 0)}% do terço médio`;
+    dvo.sev = Math.abs(d) / rule('terTol');
+    if (Math.abs(d) >= rule('terTol')) dvo.prop = d < 0 ? `terço inferior reduzido (${fmt(r * 100, 0)}% do terço médio): avaliar aumento da DVO` : `terço inferior aumentado (${fmt(r * 100, 0)}% do terço médio): avaliar redução da DVO`;
+  }
+  rows.push(dvo);
+  return rows;
+}
+
+const decision = (s, r) => s.decisions[r.key]?.s || 'accept';
+function decidedText(s, r) {
+  if (!r.prop) return '';
+  const d = s.decisions[r.key];
+  if (d?.s === 'ignore') return '';
+  if (d?.s === 'edit') return d.t ?? r.prop;
+  return r.prop;
+}
+function composeCons(s, rows = findings(s)) {
+  const out = {};
+  for (const [f, , def] of CONS) {
+    if (f === 'cor') { out[f] = s.cor || ''; continue; }
+    if (s.manual[f]) { out[f] = s.cons[f] ?? ''; continue; }
+    if (f === 'dvo' && s.dvo?.mode) { out[f] = s.dvo.mode === 'Manter' ? 'Manter' : `${s.dvo.mode}${s.dvo.mm ? ` ${String(s.dvo.mm).replace('.', ',')} mm` : ''}`; continue; }
+    const rel = rows.filter(r => r.field === f && !r.todo), texts = rel.map(r => decidedText(s, r)).filter(Boolean);
+    out[f] = texts.length ? cap(texts.join('; ')) : rel.length ? 'Manter' : def;
+  }
+  return out;
+}
+function funcLines(s) {
+  const f = s.func || {}, L = [], art = [];
+  if (f.esquema) L.push(['Esquema oclusal', f.esquema]);
+  if (f.guia) L.push(['Guia anterior', f.guia]);
+  if (parseNum(f.incl) != null) art.push(`inclinação condilar ${String(f.incl).replace('.', ',')}°`);
+  if (parseNum(f.bennett) != null) art.push(`ângulo de Bennett ${String(f.bennett).replace('.', ',')}°`);
+  if (art.length) L.push(['Articulador', art.join(', ')]);
+  if (f.brux) L.push(['', 'Paciente bruxómano']);
+  return L;
+}
+
+// ================= desenho =================
+function drawLeveled(ctx, img, p, slot) {
+  if (slot.face && p.rot) { ctx.save(); ctx.translate(p.W / 2, p.H / 2); ctx.rotate(-p.rot); ctx.drawImage(img, -p.W / 2, -p.H / 2, p.W, p.H); ctx.restore(); }
+  else ctx.drawImage(img, 0, 0, p.W, p.H);
+}
+function txt(ctx, s, x, y, col, size, align = 'left') {
+  ctx.font = `600 ${size}px -apple-system, "Helvetica Neue", Arial, sans-serif`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round'; ctx.lineWidth = size * .28; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.strokeText(s, x, y); ctx.fillStyle = col; ctx.fillText(s, x, y);
+}
+const AUTO_KEYS = new Set(['E', 'F', 'C1', 'C2', 'RL', 'SL', 'S1', 'S2']);
+function visibleKeys(p, slot) {
+  const ks = [];
+  if (slot.face) ks.push('E', 'F');
+  for (const g of slot.groups || []) { for (const k of GROUPS[g].auto) ks.push(k); for (const [k] of GROUPS[g].need) if (p.moved?.[k]) ks.push(k); }
+  if (p.calOn) ks.push('S1', 'S2');
+  return ks;
+}
+function drawOverlay(ctx, p, slot, s, o) {
+  const D = dispPts(p, slot), lw = o.lw, W = p.W, H = p.H, G = slot.groups || [];
+  const has = k => AUTO_KEYS.has(k) || p.moved?.[k];
+  const show = (g, keys) => G.includes(g) && (o.handles ? keys.every(has) : groupOk(p, g));
+  const line = (a, b, col, w = lw, dash) => { ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = w; if (dash) ctx.setLineDash(dash.map(d => d * w)); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore(); };
+  const ext = (a, b, k) => [{ x: a.x - (b.x - a.x) * k, y: a.y - (b.y - a.y) * k }, { x: b.x + (b.x - a.x) * k, y: b.y + (b.y - a.y) * k }];
+  const hT = (q, len, col) => line({ x: q.x - len, y: q.y }, { x: q.x + len, y: q.y }, col);
+  const vT = (q, len, col) => line({ x: q.x, y: q.y - len }, { x: q.x, y: q.y + len }, col);
+  const mw = slot.face && D.C1 ? Math.max(20, Math.abs(D.C2.x - D.C1.x)) : W * .12;
+  if (slot.face) { line({ x: -W, y: D.E.y }, { x: 2 * W, y: D.E.y }, '#fff'); line({ x: D.F.x, y: -H }, { x: D.F.x, y: 2 * H }, '#fff'); }
+  if (show('lm', ['M1', 'M2'])) line(...ext(D.M1, D.M2, 1.5), GROUPS.lm.col);
+  if (show('pl', ['P1', 'P2'])) line(...ext(D.P1, D.P2, .6), GROUPS.pl.col);
+  if (G.includes('cb')) for (const k of ['C1', 'C2', 'D1', 'D2']) if (o.handles ? has(k) : groupOk(p, 'cb')) vT(D[k], mw * .12, GROUPS.cb.col);
+  if (G.includes('rest') && (o.handles || groupOk(p, 'rest'))) { hT(D.RL, mw * .18, GROUPS.rest.col); if (has('RI')) hT(D.RI, mw * .18, GROUPS.rest.col); }
+  if (G.includes('smile') && (o.handles || groupOk(p, 'smile'))) for (const k of ['SL', 'SZ', 'SI']) if (has(k)) hT(D[k], mw * .08, GROUPS.smile.col);
+  if (G.includes('teeth')) {
+    const ok = groupOk(p, 'teeth');
+    if (o.handles || ok) {
+      const zs = ['Z1', 'Z2'].filter(has).map(k => D[k].y), is = ['I1', 'I2'].filter(has).map(k => D[k].y);
+      const y0 = zs.length ? Math.min(...zs) : D.T3.y - mw * .12, y1 = is.length ? Math.max(...is) : D.T3.y + mw * .05;
+      for (let i = 0; i < 7; i++) if (has('T' + i)) line({ x: D['T' + i].x, y: y0 }, { x: D['T' + i].x, y: y1 }, GROUPS.teeth.col, lw * .8);
+      for (const k of ['Z1', 'Z2', 'I1', 'I2']) if (has(k)) hT(D[k], mw * .05, GROUPS.teeth.col);
+    }
+  }
+  if (G.includes('prof') && (o.handles || groupOk(p, 'prof'))) {
+    const c = GROUPS.prof.col;
+    if (has('PN') && has('PG')) line(...ext(D.PN, D.PG, .25), '#fff', lw, [4, 3]);
+    if (has('SN') && has('CM')) line(D.SN, mix(D.SN, D.CM, 2.2), c);
+    if (has('SN') && has('LS')) line(D.SN, mix(D.SN, D.LS, 1.6), c);
+    if (!o.handles && groupOk(p, 'prof')) {
+      const m = measure(p, slot, s), fs = Math.max(14, W / 55), x = D.SN.x + m.fwd * fs * 1.2, ap = m.cal ? '' : '≈';
+      const e = v => v == null ? '' : `${ap}${v < 0 ? '−' : '+'}${fmt(Math.abs(v))} mm`;
+      txt(ctx, `${fmt(m.nl, 0)}°`, x, D.SN.y + fs * .2, c, fs, m.fwd > 0 ? 'left' : 'right');
+      if (m.ls != null) txt(ctx, `Ls ${e(m.ls)}`, D.LS.x + m.fwd * fs * 1.6, D.LS.y, '#fff', fs * .85, m.fwd > 0 ? 'left' : 'right');
+      if (m.li != null) txt(ctx, `Li ${e(m.li)}`, D.LI.x + m.fwd * fs * 1.6, D.LI.y, '#fff', fs * .85, m.fwd > 0 ? 'left' : 'right');
+    }
+  }
+  if (o.handles && p.calOn) line(D.S1, D.S2, '#ffd84a');
+  if (o.sim) drawSim(ctx, p, slot, s, D, { ...o, mw });
+  if (!o.handles) return;
+  // com a foto afastada os pontos dentários ficam mais pequenos e sem legenda, para não se sobreporem
+  const near = mw * (o.vs || 1) > 240, rSmall = Math.min(o.r, Math.max(3 / (o.vs || 1), mw / 30));
+  for (const k of visibleKeys(p, slot)) {
+    const q = D[k], col = colOf(k), big = k === o.drag, r = k === 'E' || k === 'F' ? o.r * .8 : near || slot.profile ? o.r : rSmall;
+    ctx.beginPath(); ctx.arc(q.x, q.y, big ? r * 1.35 : r, 0, 7); ctx.fillStyle = col; ctx.globalAlpha = .9; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.lineWidth = lw * .9; ctx.strokeStyle = '#000'; ctx.stroke();
+    const L = letterOf(k); if (L && r > o.r * .7) { ctx.font = `800 ${r * 1.15}px -apple-system, Arial`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#000'; ctx.fillText(L, q.x, q.y + r * .05); }
+    if (o.labels && (near || slot.profile)) { const lbl = NEED[k]?.lbl || AUTO_LBL[k]; if (lbl && k !== 'E' && k !== 'F') txt(ctx, lbl, q.x + r * 1.5, q.y - r * 1.5, col, o.font); }
+  }
+  if (o.aim) {
+    const a = o.aim, c = o.active ? colOf(o.active) : '#fff', R = r * 2.2;
+    line({ x: a.x - R, y: a.y }, { x: a.x - r * .5, y: a.y }, c); line({ x: a.x + r * .5, y: a.y }, { x: a.x + R, y: a.y }, c);
+    line({ x: a.x, y: a.y - R }, { x: a.x, y: a.y - r * .5 }, c); line({ x: a.x, y: a.y + r * .5 }, { x: a.x, y: a.y + R }, c);
+  }
+}
+function hasSim(p, slot, s) {
+  if (!p?.pts) return false;
+  if (slot.id === 'entre') { const m = groupOk(p, 'rest') && measure(p, slot, s); return !!(m && m.mm && restTarget(S.c.info)); }
+  return (slot.id === 'sorA' || slot.id === 'afast') && (groupOk(p, 'lm') || groupOk(p, 'pl') || groupOk(p, 'teeth'));
+}
+function drawSim(ctx, p, slot, s, D, o) {
+  const lw = o.lw * 1.15, mw = o.mw, fs = o.handles ? o.font * 1.1 : Math.max(16, p.W / 60), dash = [5, 4];
+  const line = (a, b) => { ctx.save(); ctx.strokeStyle = TARGET; ctx.lineWidth = lw; ctx.setLineDash(dash.map(d => d * lw)); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore(); };
+  const arrow = (a, b) => { const ang = Math.atan2(b.y - a.y, b.x - a.x), h = lw * 4; ctx.save(); ctx.strokeStyle = TARGET; ctx.fillStyle = TARGET; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x - h * Math.cos(ang - .5), b.y - h * Math.sin(ang - .5)); ctx.lineTo(b.x - h * Math.cos(ang + .5), b.y - h * Math.sin(ang + .5)); ctx.closePath(); ctx.fill(); ctx.restore(); };
+  const m = measure(p, slot, s), ap = m.cal ? '' : '≈';
+  if (slot.id === 'entre') {
+    const tg = restTarget(S.c.info); if (!tg || !m.mm || !groupOk(p, 'rest')) return;
+    const y = D.RL.y + tg.v / m.mm; line({ x: D.RL.x - mw * .3, y }, { x: D.RL.x + mw * .3, y });
+    txt(ctx, `bordo alvo ${fmt(tg.v)} mm`, D.RL.x + mw * .33, y, TARGET, fs);
+    if (Math.abs(y - D.RI.y) > lw * 3) arrow({ x: D.RI.x, y: D.RI.y }, { x: D.RI.x, y });
+  }
+  if (groupOk(p, 'lm')) {
+    const ys = [D.M1.y, D.M2.y], y0 = Math.min(...ys) - mw * .05, y1 = Math.max(...ys) + mw * .05;
+    line({ x: D.F.x, y: y0 }, { x: D.F.x, y: y1 });
+    const cx = (D.M1.x + D.M2.x) / 2, cy = (y0 + y1) / 2;
+    if (Math.abs(cx - D.F.x) > lw * 3) arrow({ x: cx, y: cy }, { x: D.F.x, y: cy });
+    if (m.lmMm != null && Math.abs(m.lmMm) >= .3) txt(ctx, `LM ${ap}${fmt(Math.abs(m.lmMm))} mm`, D.F.x + (cx > D.F.x ? -1 : 1) * fs * .5, y0 - fs * .9, TARGET, fs, cx > D.F.x ? 'right' : 'left');
+  }
+  if (groupOk(p, 'pl')) {
+    const c = m.plMid; line({ x: c.x - mw * .65, y: c.y }, { x: c.x + mw * .65, y: c.y });
+    txt(ctx, 'plano alvo ∥ bipupilar', c.x + mw * .67, c.y, TARGET, fs * .9);
+  }
+  if (slot.id === 'afast' && groupOk(p, 'teeth')) {
+    const t3 = m.tx[3], wc = (m.wd[2] + m.wd[3]) / 2, cum = [wc, wc * 1.7, wc * 2.19];
+    const y0 = Math.max(D.I1.y, D.I2.y) + mw * .02, y1 = y0 + mw * .09;
+    for (const sgn of [-1, 1]) for (const c of cum) line({ x: t3 + sgn * c, y: y0 }, { x: t3 + sgn * c, y: y1 });
+    txt(ctx, 'larguras alvo RED 70%', t3, y1 + fs * .9, TARGET, fs * .85, 'center');
+  }
+  if (!o.handles) { // legenda no diapositivo
+    const pad = fs * .6, x = pad * 2, y = p.H - pad * 2 - fs * 2.6;
+    ctx.save(); ctx.fillStyle = 'rgba(0,0,0,.72)'; ctx.fillRect(x - pad, y - pad, fs * 17, fs * 2.6 + pad * 2); ctx.restore();
+    txt(ctx, '—  referências faciais (bipupilar e linha média)', x, y + fs * .5, '#fff', fs * .8);
+    txt(ctx, '- -  posição alvo proposta', x, y + fs * 1.8, TARGET, fs * .8);
+  }
+}
+function renderPhoto(s, id, mode = 'plain', o = {}) {
+  const p = s.photos[id], img = imgOf(s, id), slot = slotOf(id);
+  if (!p || !img) return null;
+  const k = o.maxW ? Math.min(1, o.maxW / p.W) : 1, c = document.createElement('canvas');
+  c.width = Math.round(p.W * k); c.height = Math.round(p.H * k);
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height); ctx.scale(k, k); ctx.imageSmoothingQuality = 'high';
+  drawLeveled(ctx, img, p, slot);
+  if (o.anon && slot.face && p.pts?.E && p.icPx) { const D = toDisp(p.pts.E, p), w = p.icPx * 3.1, h = (p.irisPx || p.icPx / 3) * 1.9; ctx.fillStyle = '#000'; ctx.fillRect(D.x - w / 2, D.y - h / 2, w, h); }
+  const lw = Math.max(2, p.W / 450) * (o.maxW && o.maxW < 500 ? 1.8 : 1);
+  if (mode !== 'plain' && p.pts) drawOverlay(ctx, p, slot, s, { lw, handles: false, sim: mode === 'sim' });
+  return c;
+}
+function teethSvg(hl) {
+  const Wd = [7, 9, 13, 18, 26, 26, 18, 13, 9, 7], Hd = [22, 24, 31, 27, 34, 34, 27, 31, 24, 22];
+  let x = 120 - Wd.reduce((a, b) => a + b, 0) / 2;
+  const T = Wd.map((w, i) => { const top = 14 + (34 - Hd[i]) * .3, t = { x0: x, x1: x + w, top, bot: top + Hd[i] }; x += w; return t; });
+  const c = i => (T[i].x0 + T[i].x1) / 2, mid = i => (T[i].top + T[i].bot) / 2;
+  const P = { T0: [T[2].x0, T[2].bot - 9], T1: [T[3].x0, T[3].bot - 7], T2: [T[4].x0, T[4].bot - 7], T3: [T[5].x0, T[5].bot - 7], T4: [T[6].x0, T[6].bot - 7], T5: [T[7].x0, T[7].bot - 7], T6: [T[7].x1, T[7].bot - 9],
+    Z1: [c(4), T[4].top], I1: [c(4), T[4].bot], Z2: [c(5), T[5].top], I2: [c(5), T[5].bot], M1: [T[5].x0, T[5].top + 3], M2: [T[5].x0, T[5].bot],
+    P1: [c(2), T[2].bot], P2: [c(7), T[7].bot], D1: [T[0].x0, mid(0)], D2: [T[9].x1, mid(9)], RI: [c(4), T[4].bot], SZ: [c(4), T[4].top], SI: [c(4), T[4].bot] };
+  const q = P[hl] || [120, 30];
+  return `<svg viewBox="0 0 240 64" aria-hidden="true"><path d="M8 18 Q120 2 232 18 L232 26 Q120 14 8 26Z" fill="#c96f7d" opacity=".55"/>
+    ${T.map(t => `<rect x="${t.x0 + .6}" y="${t.top}" width="${t.x1 - t.x0 - 1.2}" height="${t.bot - t.top}" rx="3" fill="#efe9dc" stroke="#9a948a" stroke-width=".7"/>`).join('')}
+    <circle cx="${q[0]}" cy="${q[1]}" r="7" fill="none" stroke="#4fb3a5" stroke-width="2"/><circle cx="${q[0]}" cy="${q[1]}" r="2.6" fill="#4fb3a5"/></svg>`;
+}
+function profileSvg(hl) {
+  const P = { PN: [92, 50], CM: [84, 60], SN: [78, 64], LS: [83, 78], LI: [81, 93], PG: [80, 117], ME: [69, 130] }, q = P[hl] || [80, 80];
+  return `<svg viewBox="0 0 120 140" aria-hidden="true" style="width:72px"><path d="M58 0 C64 12 66 26 70 36 L92 50 L84 60 L78 64 C80 68 84 73 83 78 C82 82 76 84 76 86 C78 88 82 90 81 93 C80 98 74 100 72 103 C76 108 81 112 80 117 C79 124 75 129 69 130 C60 132 52 134 44 140" fill="none" stroke="#ccc" stroke-width="2.2"/>
+    <circle cx="${q[0]}" cy="${q[1]}" r="7" fill="none" stroke="#4fb3a5" stroke-width="2"/><circle cx="${q[0]}" cy="${q[1]}" r="2.6" fill="#4fb3a5"/></svg>`;
+}
+const diagram = k => NEED[k]?.g === 'prof' ? profileSvg(k) : teethSvg(k);
+
+// ================= navegação =================
+const STEPS = [['caso', 'Caso'], ['fotos', 'Fotos'], ['marcar', 'Marcação'], ['proposta', 'Proposta'], ['exportar', 'Exportar']];
+function stepStatus(id) {
+  const s = sess();
+  if (id === 'caso') return S.c.info.paciente || S.c.info.codigo ? '✓' : '';
+  if (id === 'fotos') return `${Object.keys(s.photos).length}/${SLOTS.length}`;
+  if (id === 'marcar') { const av = SLOTS.filter(o => o.groups && s.photos[o.id]); return av.length ? `${av.filter(o => needKeys(o).every(k => s.photos[o.id].moved?.[k])).length}/${av.length}` : ''; }
+  if (id === 'proposta') { const n = findings(s).filter(r => statusOf(r) === 'bad').length; return n ? `${n} a corrigir` : ''; }
+  return '';
+}
+function renderSteps() {
+  if (!S.c) return;
+  $('#steps').innerHTML = STEPS.map(([id, l], i) => { const st = stepStatus(id);
+    return `<button data-go="${id}" class="${S.step === id ? 'on' : ''} ${st === '✓' ? 'done' : ''}"><span class="n">${i + 1}</span><span>${l}</span>${st && st !== '✓' ? `<span class="ss">${st}</span>` : ''}</button>`; }).join('');
+}
+function renderHeader() {
+  const home = !S.c;
+  $('#btnBack').hidden = home; $('#brand').hidden = !home; $('#caseTitle').hidden = home; $('#sessSel').hidden = home; $('#steps').hidden = home;
+  $('#btnCompare').hidden = home || S.c.sessions.length < 2; $('#saveState').textContent = home ? '' : $('#saveState').textContent;
+  if (home) return;
+  $('#caseTitle').textContent = S.c.info.paciente || S.c.info.codigo || 'Novo caso';
+  $('#sessSel').innerHTML = S.c.sessions.map((s, i) => `<option value="${i}" ${i === S.c.si ? 'selected' : ''}>${esc(s.name)}</option>`).join('') + '<option value="new">+ Nova prova</option>';
+}
+function go(step, hist = 'replace') {
+  if (!S.c) return;
+  S.step = step;
+  const url = `#c/${S.c.id}/${step}`;
+  try { if (hist === 'push') history.pushState({ app: 1 }, '', url); else if (hist === 'replace') history.replaceState(history.state, '', url); } catch { /* moldura sem histórico */ }
+  for (const sec of $$('#casePage > .step')) sec.hidden = sec.dataset.step !== step;
+  if (step !== 'marcar') { ro?.disconnect(); }
+  renderSteps(); renderHeader();
+  ({ caso: renderCaso, fotos: renderFotos, marcar: renderMarcar, proposta: renderProposta, exportar: renderExportar, comparar: renderComparar })[step]();
+  window.scrollTo(0, 0);
+}
+async function showHome(hist = 'replace') {
+  S.c = null; S.imgs.clear(); ro?.disconnect();
+  if (hist === 'replace') try { history.replaceState(null, '', location.pathname + location.search); } catch { /* moldura sem histórico */ }
+  $('#home').hidden = false; $('#casePage').hidden = true; renderHeader();
+  const cases = (await DB.all('cases').catch(() => [])).sort((a, b) => b.updated - a.updated), list = $('#caseList');
+  if (!cases.length) { list.innerHTML = `<div class="empty-state" style="grid-column:1/-1">Ainda não há casos.<br><br><button class="primary" data-act="new">+ Criar o primeiro caso</button></div>`; return; }
+  list.innerHTML = cases.map(c => { const s = c.sessions[c.sessions.length - 1], n = Object.keys(s.photos).length;
+    return `<div class="ccard" data-open="${c.id}"><div class="ph" data-thumb="${c.id}">${n ? '' : 'sem fotos'}</div><div class="bd"><div><b>${esc(c.info.paciente || c.info.codigo || 'Sem nome')}</b>
+      <span class="small muted">${esc(c.info.tratamento || '—')} · ${c.sessions.length} prova${c.sessions.length > 1 ? 's' : ''}<br>${n}/${SLOTS.length} fotos ·${fmtDate(c.updated)}</span></div>
+      <button class="more" data-cmenu="${c.id}" aria-label="Mais ações">⋯</button></div></div>`; }).join('');
+  for (const c of cases) { const s = c.sessions[c.sessions.length - 1], slot = SLOTS.find(o => s.photos[o.id]); if (!slot) continue;
+    DB.get('blobs', bk(s.id, slot.id, c.id)).then(b => { const el = $(`[data-thumb="${c.id}"]`); if (b && el) el.style.backgroundImage = `url(${URL.createObjectURL(b)})`; }).catch(() => {}); }
+}
+async function openCase(id, step = 'caso', hist = 'push') {
+  const c = await DB.get('cases', id).catch(() => null);
+  if (!c) { toast('Caso não encontrado', 'bad'); return showHome(); }
+  S.c = c; S.imgs.clear(); S.cmp = null; ED.slot = null;
+  for (const s of c.sessions) {
+    for (const id of Object.keys(s.photos)) if (!slotOf(id)) { delete s.photos[id]; DB.del('blobs', bk(s.id, id, c.id)).catch(() => {}); } // posições retiradas do protocolo
+    s.decisions ||= {}; s.cons ||= {}; s.manual ||= {}; s.func ||= {}; s.dvo ||= { mode: '', mm: '' }; }
+  await loadSessionImgs(sess());
+  $('#home').hidden = true; $('#casePage').hidden = false; $('#saveState').textContent = 'Guardado ✓';
+  go(STEPS.some(x => x[0] === step) || step === 'comparar' ? step : 'caso', hist);
+}
+async function createCase() { const c = newCase(); await DB.put('cases', c.id, strip(c)); openCase(c.id, 'caso'); }
+async function deleteCase(id) {
+  const c = await DB.get('cases', id); if (!c) return;
+  if (!await ask(`Apagar o caso «${c.info.paciente || c.info.codigo || 'Sem nome'}» e todas as fotografias? Esta ação não pode ser desfeita.`, 'Apagar', true)) return;
+  for (const k of await DB.keys('blobs')) if (String(k).startsWith(id + '|')) await DB.del('blobs', k);
+  await DB.del('cases', id); toast('Caso apagado'); showHome();
+}
+async function switchSession(i) {
+  S.c.si = i; S.cmp = null; ED.slot = null; await loadSessionImgs(sess()); save(); renderHeader(); go(S.step === 'comparar' ? 'fotos' : S.step);
+}
+async function addSession() {
+  const prev = sess(), s = newSession(S.c.sessions.length + 1, prev);
+  S.c.sessions.push(s); S.c.si = S.c.sessions.length - 1; ED.slot = null; save(); toast(`${s.name} criada — carregue as fotos desta consulta`, 'ok'); renderHeader(); go('fotos');
+}
+async function deleteSession(i) {
+  const s = S.c.sessions[i];
+  if (!await ask(`Apagar «${s.name}» e as fotografias desta prova? Esta ação não pode ser desfeita.`, 'Apagar', true)) return;
+  for (const slot of Object.keys(s.photos)) { await DB.del('blobs', bk(s.id, slot)); S.imgs.delete(bk(s.id, slot)); }
+  S.c.sessions.splice(i, 1); S.c.si = Math.min(S.c.si, S.c.sessions.length - 1); ED.slot = null;
+  await loadSessionImgs(sess()); save(); renderHeader(); go('caso');
+}
+
+// ================= passo 1: caso =================
+function renderCaso() {
+  const c = S.c, i = c.info, el = $('[data-step=caso]');
+  el.innerHTML = `<div class="card"><h2>Dados do caso <small>aparecem no 1.º diapositivo</small></h2><div class="grid">
+      ${INFO_FIELDS.map(([k, l, ph]) => `<label class="fld"><span>${l}</span><input type="text" data-info="${k}" value="${esc(i[k] || '')}" ${ph ? `placeholder="${ph}"` : ''} autocomplete="off"></label>`).join('')}
+    </div></div>
+    <div class="card"><h2>Dados para a análise <small>não saem no PowerPoint</small></h2><div class="grid">
+      <label class="fld"><span>Sexo</span><select data-info="sexo"><option value="">—</option><option value="M">Masculino</option><option value="F">Feminino</option></select></label>
+      <label class="fld"><span>Idade (anos)</span><input type="number" inputmode="numeric" min="0" max="120" data-info="idade" value="${esc(i.idade || '')}"></label>
+      <label class="fld"><span>Exposição incisal alvo em repouso (mm)</span><input type="number" inputmode="decimal" step="0.1" data-info="alvo" value="${esc(i.alvo || '')}" placeholder="automática pelo sexo e idade"></label>
+    </div></div>
+    <div class="card"><h2>Provas <small>cada consulta de prova guarda as suas fotos e considerações</small></h2><div id="sessList"></div>
+      <button data-act="addSess" style="margin-top:10px">+ Nova prova</button></div>
+    <div class="next"><button class="primary" data-go="fotos">Continuar para as fotos ›</button></div>`;
+  el.querySelector('[data-info=sexo]').value = i.sexo || '';
+  for (const inp of $$('[data-info]', el)) inp.addEventListener('input', () => { i[inp.dataset.info] = inp.value; save(); renderHeader(); renderSteps(); });
+  $('#sessList').innerHTML = c.sessions.map((s, k) => `<div class="row wr" style="margin-bottom:8px">
+      <input type="text" data-sname="${k}" value="${esc(s.name)}" style="flex:2;min-width:140px"><input type="date" data-sdate="${k}" value="${esc(s.date)}" style="flex:1;min-width:140px">
+      ${k === c.si ? '<span class="tag acc">atual</span>' : `<button data-sopen="${k}">Abrir</button>`}
+      ${c.sessions.length > 1 ? `<button class="danger" data-sdel="${k}" aria-label="Apagar prova">Apagar</button>` : ''}</div>`).join('');
+  for (const inp of $$('[data-sname]', el)) inp.addEventListener('input', () => { c.sessions[+inp.dataset.sname].name = inp.value || `Prova ${+inp.dataset.sname + 1}`; save(); renderHeader(); });
+  for (const inp of $$('[data-sdate]', el)) inp.addEventListener('input', () => { c.sessions[+inp.dataset.sdate].date = inp.value; save(); });
+}
+
+// ================= passo 2: fotos =================
+function renderFotos() {
+  const el = $('[data-step=fotos]');
+  el.innerHTML = `<div class="drop" id="drop"><b>${coarse ? 'Adicione as fotografias do protocolo' : 'Arraste as fotografias para aqui'}</b>
+      <div style="margin-top:10px"><button class="primary" data-act="pick">${coarse ? 'Escolher ou tirar fotos' : 'Escolher fotos'}</button></div>
+      <p class="small muted">As fotos de face e de perfil são reconhecidas automaticamente; as restantes são ordenadas pelo nome do ficheiro. Toque numa foto para a ver, substituir ou mover.</p></div>
+    <div class="proc" id="proc" hidden><div class="bar"><i></i></div><span></span></div>
+    <div id="qsum"></div><div class="slots" id="slots"></div>
+    <div class="next"><button data-go="caso">‹ Caso</button><button class="primary" data-go="marcar">Continuar para a marcação ›</button></div>`;
+  const drop = $('#drop');
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); };
+  renderSlots();
+}
+function qualityOf(p, slot) {
+  const q = [];
+  if (Math.min(p.W, p.H) < CLS.minSide) q.push(['warn', `Resolução baixa (${p.W}×${p.H} px)`]);
+  if (p.sharp != null && p.sharp < CLS.blur) q.push(['warn', 'Foto possivelmente desfocada']);
+  if (slot.face) {
+    if (p.det === 'fail') q.push(['warn', 'Face não detetada — linhas em posição genérica, ajuste-as']);
+    if (p.feat) {
+      if (Math.abs(p.feat.yaw) > CLS.yawWarn) q.push(['warn', `Cabeça rodada para a ${p.feat.yaw > 0 ? 'esquerda' : 'direita'} do paciente — se possível repita a foto`]);
+      const roll = Math.abs((p.rot || 0) * 180 / Math.PI); if (roll >= 2) q.push(['info', `Cabeça inclinada ${fmt(roll)}° — nivelada automaticamente`]);
+      if (slot.id !== 'entre' && p.open < .2) q.push(['info', 'Olhos fechados — a escala é calculada noutra foto']);
+    }
+  }
+  if (p.cat && slot.exp && p.cat !== slot.exp) q.push(['warn', `Não parece ser «${slot.t}» (parece ${CAT_LBL[p.cat]})`]);
+  if (p.cat && !slot.exp) q.push(['warn', `Parece uma foto de ${CAT_LBL[p.cat]}`]);
+  return q;
+}
+function renderSlots() {
+  const s = sess(), el = $('#slots'); if (!el) return;
+  el.innerHTML = '';
+  let nWarn = 0;
+  SLOTS.forEach((slot, i) => {
+    const p = s.photos[slot.id], d = document.createElement('div');
+    d.className = 'slot'; d.dataset.slot = slot.id; d.draggable = !!p && !coarse;
+    const th = document.createElement('div'); th.className = 'th';
+    const cv = p && renderPhoto(s, slot.id, slot.lines ? 'lines' : 'plain', { maxW: 380 });
+    if (cv) th.append(cv); else th.innerHTML = `<div class="plus"><b>+</b>${p ? 'imagem em falta' : 'adicionar'}</div>`;
+    const q = p ? qualityOf(p, slot) : [], warns = q.filter(x => x[0] === 'warn');
+    if (warns.length) nWarn++;
+    const tags = [];
+    if (p) {
+      if (p.how === 'auto') tags.push('<span class="tag acc">reconhecida</span>');
+      else if (p.how === 'ordem') tags.push('<span class="tag">pela ordem</span>');
+      if (slot.groups) { const left = needKeys(slot).filter(k => !p.moved?.[k]).length; tags.push(left ? `<span class="tag warn">${left} ponto${left > 1 ? 's' : ''} por marcar</span>` : '<span class="tag ok">marcada ✓</span>'); }
+      if (warns.length) tags.push(`<span class="tag warn">⚠ ${esc(warns[0][1])}${warns.length > 1 ? ` (+${warns.length - 1})` : ''}</span>`);
+    }
+    const cp = document.createElement('div'); cp.className = 'cp';
+    cp.innerHTML = `<div><span class="muted">${i + 1}.</span> ${esc(slot.t)}</div>${slot.d ? `<div class="d">${esc(slot.d)}</div>` : ''}${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}`;
+    d.append(th, cp);
+    d.onclick = () => p ? photoSheet(slot.id) : pickFor(slot.id);
+    d.ondragstart = e => e.dataTransfer.setData('text/slot', slot.id);
+    d.ondragover = e => { e.preventDefault(); d.classList.add('over'); };
+    d.ondragleave = () => d.classList.remove('over');
+    d.ondrop = async e => {
+      e.preventDefault(); e.stopPropagation(); d.classList.remove('over');
+      const from = e.dataTransfer.getData('text/slot');
+      if (from && from !== slot.id) await relocate(from, slot.id);
+      else if (!from && e.dataTransfer.files.length) await addFiles([e.dataTransfer.files[0]], slot.id);
+    };
+    el.append(d);
+  });
+  $('#qsum').innerHTML = nWarn ? `<p class="small warn-t">⚠ ${nWarn} foto${nWarn > 1 ? 's têm' : ' tem'} avisos de qualidade — toque na foto para ver o detalhe.</p>` : '';
+}
+let pickTarget = null;
+function pickFor(id) { pickTarget = id; $('#fileOne').click(); }
+async function decodeFile(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const im = new Image(); im.src = url; await im.decode();
+    const k = Math.min(1, MAX_SIDE / Math.max(im.naturalWidth, im.naturalHeight)), W = Math.round(im.naturalWidth * k), H = Math.round(im.naturalHeight * k);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(im, 0, 0, W, H);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .92)); // re-codificar remove EXIF/localização
+    return { blob, bmp: await createImageBitmap(blob), W, H };
+  } finally { URL.revokeObjectURL(url); }
+}
+async function loadRec(file) {
+  try {
+    const r = await decodeFile(file); r.name = file.name;
+    r.A = analyze(r.bmp, r.W, r.H); r.cat = r.A ? classify(r.A.feat) : profileGuess(r.bmp, r.W, r.H); r.sharp = sharpness(r.bmp, r.W, r.H);
+    return r;
+  } catch (e) {
+    console.error(e);
+    toast(`Não foi possível abrir «${file.name}»${/heic|heif/i.test(file.name + file.type) ? ' — formato HEIC: exporte como JPG' : ''}`, 'bad');
+    return null;
+  }
+}
+function initPhotoForSlot(p, slot, A, bmp) {
+  if (slot.face) {
+    if (!A && bmp && landmarker) A = analyze(bmp, p.W, p.H);
+    if (A) setupFace(p, A); else { p.det = landmarker ? 'fail' : 'none'; facePlaceholder(p); }
+  } else if (slot.profile) profilePlaceholder(p);
+  else { p.pts = null; p.rot = 0; }
+}
+async function place(s, slotId, r) {
+  const slot = slotOf(slotId);
+  const p = { name: r.name, W: r.W, H: r.H, sharp: r.sharp, cat: r.cat, how: r.how || 'manual', feat: r.A?.feat || null, det: r.A ? 'ok' : (landmarker ? 'fail' : 'none'), rot: 0, pts: null, moved: {}, calOn: false, calMm: 8.5, open: r.A?.open ?? 0 };
+  initPhotoForSlot(p, slot, slot.face ? r.A : null, r.bmp);
+  s.photos[slotId] = p; S.imgs.set(bk(s.id, slotId), r.bmp);
+  await DB.put('blobs', bk(s.id, slotId), r.blob);
+  save();
+}
+async function addFiles(fileList, target = null) {
+  const files = [...fileList].filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)).sort(byName);
+  if (!files.length) { toast('Nenhuma imagem encontrada nos ficheiros escolhidos', 'bad'); return; }
+  const s = sess(), proc = $('#proc');
+  const show = (i, n) => { if (!proc) return; proc.hidden = false; proc.querySelector('i').style.width = `${i / n * 100}%`; proc.querySelector('span').textContent = `A analisar ${i}/${n}…`; };
+  show(0, target ? 1 : files.length);
+  await detReady;
+  if (target) {
+    const r = await loadRec(files[0]); if (proc) proc.hidden = true; if (!r) return;
+    r.how = 'manual'; await place(s, target, r); afterPhotos(); toast(`Foto colocada em «${slotOf(target).t}»`, 'ok'); return;
+  }
+  const recs = [];
+  for (let i = 0; i < files.length; i++) { const r = await loadRec(files[i]); show(i + 1, files.length); if (r) recs.push(r); await new Promise(requestAnimationFrame); }
+  const plan = assign(recs, s);
+  for (const [id, r] of plan.out) await place(s, id, r);
+  if (proc) proc.hidden = true;
+  const nA = plan.out.filter(x => x[1].how === 'auto').length, nO = plan.out.length - nA;
+  toast([nA && `${nA} reconhecida${nA > 1 ? 's' : ''} automaticamente`, nO && `${nO} colocada${nO > 1 ? 's' : ''} pela ordem do nome`, plan.left && `${plan.left} ficaram por colocar (já há foto desse tipo)`].filter(Boolean).join(' · '), plan.left ? 'bad' : 'ok');
+  afterPhotos();
+}
+function assign(recs, s) {
+  const free = new Set(SLOTS.map(o => o.id).filter(id => !s.photos[id])), out = [], used = new Set();
+  const take = (id, r, how) => { if (!free.has(id) || used.has(r)) return false; free.delete(id); used.add(r); r.how = how; out.push([id, r]); return true; };
+  const cat = c => recs.filter(r => r.cat === c);
+  for (const r of cat('fechada')) take('rep', r, 'auto');
+  for (const r of cat('semi')) take('entre', r, 'auto');
+  for (const r of cat('afast')) take('afast', r, 'auto');
+  for (const r of cat('sorriso').sort((a, b) => b.A.feat.mouthW - a.A.feat.mouthW)) take('sorA', r, 'auto'); // o sorriso mais largo
+  const pd = cat('perfilD').sort((a, b) => a.A && b.A ? a.A.feat.lipGap - b.A.feat.lipGap : byName(a, b)); // boca fechada antes do sorriso
+  for (const r of pd) take('pRep', r, 'auto') || take('pSorD', r, 'auto');
+  for (const r of cat('perfilE')) take('pSorE', r, 'auto');
+  const rest = recs.filter(r => !used.has(r)).sort(byName);
+  // fotos de face/perfil sem lugar livre do seu tipo ficam por colocar; as restantes seguem a ordem do nome
+  const plain = SLOTS.filter(o => !o.face && !o.profile).map(o => o.id), other = SLOTS.filter(o => o.face || o.profile).map(o => o.id);
+  for (const r of rest) { const pref = r.cat ? SLOTS.filter(o => o.exp === r.cat).map(o => o.id) : [...plain, ...other]; for (const id of pref) if (take(id, r, 'ordem')) break; }
+  return { out, left: recs.length - used.size };
+}
+async function relocate(from, to) {
+  const s = sess(), a = s.photos[from], b = s.photos[to];
+  const ka = bk(s.id, from), kb = bk(s.id, to), ba = await DB.get('blobs', ka), bb = b ? await DB.get('blobs', kb) : null;
+  const ia = S.imgs.get(ka), ib = S.imgs.get(kb);
+  const fix = (p, oldId, newId, img) => { const o = slotOf(oldId), n = slotOf(newId); p.how = 'manual';
+    const same = (o.face && n.face) || (o.profile && n.profile);
+    if (!same) { p.moved = {}; initPhotoForSlot(p, n, null, img); } };
+  delete s.photos[from]; delete s.photos[to]; S.imgs.delete(ka); S.imgs.delete(kb);
+  if (a) { fix(a, from, to, ia); s.photos[to] = a; S.imgs.set(kb, ia); await DB.put('blobs', kb, ba); } else await DB.del('blobs', kb);
+  if (b) { fix(b, to, from, ib); s.photos[from] = b; S.imgs.set(ka, ib); await DB.put('blobs', ka, bb); } else await DB.del('blobs', ka);
+  ED.slot = null; save(); afterPhotos(); toast(b ? 'Fotos trocadas' : `Foto movida para «${slotOf(to).t}»`, 'ok');
+}
+async function removePhoto(id) {
+  const s = sess();
+  if (!await ask(`Remover a foto «${slotOf(id).t}» desta prova?`, 'Remover', true)) return;
+  delete s.photos[id]; S.imgs.delete(bk(s.id, id)); await DB.del('blobs', bk(s.id, id)); ED.slot = null; save(); afterPhotos();
+}
+function afterPhotos() { renderSlots(); renderSteps(); }
+function photoSheet(id) {
+  const s = sess(), p = s.photos[id], slot = slotOf(id), q = qualityOf(p, slot);
+  openDlg(`<div class="dlg"><div class="dlg-h"><b>${slotNum(id)}. ${esc(slot.t)}</b><button class="ghost" data-x aria-label="Fechar">✕</button></div>
+    <div class="sheet-img"></div>
+    ${q.length ? `<ul class="warns">${q.map(([k, t]) => `<li class="${k}">${esc(t)}</li>`).join('')}</ul>` : '<p class="small ok-t">✓ Sem avisos de qualidade</p>'}
+    <p class="small muted" style="margin:0">${esc(p.name || '')} · ${p.W}×${p.H} px</p>
+    <div class="acts">${slot.groups ? '<button class="primary" data-a="mark">Marcar pontos</button>' : ''}
+      <button data-a="replace">Substituir</button>
+      <select data-a="move" aria-label="Mover para"><option value="">Mover para…</option>${SLOTS.filter(o => o.id !== id).map(o => `<option value="${o.id}">${slotNum(o.id)}. ${esc(o.t)}${s.photos[o.id] ? ' (trocar)' : ''}</option>`).join('')}</select>
+      <button class="danger" data-a="remove">Remover</button></div></div>`);
+  const cv = renderPhoto(s, id, slot.lines ? 'lines' : 'plain', { maxW: 1100 }); if (cv) $('.sheet-img', dlg).append(cv);
+  $('[data-x]', dlg).onclick = () => dlg.close();
+  $('[data-a=mark]', dlg)?.addEventListener('click', () => { dlg.close(); openMark(id); });
+  $('[data-a=replace]', dlg).onclick = () => { dlg.close(); pickFor(id); };
+  $('[data-a=remove]', dlg).onclick = () => { dlg.close(); removePhoto(id); };
+  $('[data-a=move]', dlg).onchange = e => { const to = e.target.value; if (to) { dlg.close(); relocate(id, to); } };
+}
+
+// ================= passo 3: marcação guiada =================
+const ED = { slot: null, active: null, view: null, ptr: new Map(), g: null, sim: false, labels: true, cw: 0, ch: 0, dpr: 1, undo: new Map() };
+let ro = null;
+const markSlots = () => SLOTS.filter(o => o.groups);
+function nextUnplaced(p, slot, from) {
+  const ks = needKeys(slot), i0 = from ? ks.indexOf(from) : -1;
+  for (let j = 1; j <= ks.length; j++) { const k = ks[(i0 + j) % ks.length]; if (!p.moved?.[k] && k !== from) return k; }
+  return null;
+}
+function openMark(id) { ED.slot = id; ED.view = null; ED.active = null; go('marcar'); }
+function renderMarcar() {
+  const s = sess(), el = $('[data-step=marcar]'), avail = markSlots().filter(o => s.photos[o.id]);
+  if (!ED.slot || !s.photos[ED.slot]) {
+    ED.slot = (avail.find(o => needKeys(o).some(k => !s.photos[o.id].moved?.[k])) || avail[0])?.id || null; ED.view = null; ED.active = null;
+  }
+  el.innerHTML = `<div class="mark"><aside class="plist" id="plist"></aside><div class="center">
+    ${ED.slot ? `<div class="stage" id="stage"><canvas id="cv"></canvas><canvas class="loupe" id="loupe" width="264" height="264"></canvas>
+      <div class="tb"><button data-ed="zin" title="Aproximar (+)">+</button><button data-ed="zout" title="Afastar (−)">−</button><button data-ed="fit" title="Foto inteira (0)">⤢</button>
+      <button data-ed="mouth" title="Zoom na boca">👄</button><button data-ed="undo" title="Anular (Ctrl+Z)">↶</button>
+      <button data-ed="sim" class="${ED.sim ? 'on' : ''}" title="Mostrar posição alvo">◎</button><button data-ed="lbl" class="${ED.labels ? 'on' : ''}" title="Legendas">Aa</button></div>
+      <div class="scalechip" id="scalechip"></div></div><div class="guide" id="guide"></div>`
+    : `<div class="empty-state">Carregue as fotos ${markSlots().map(o => slotNum(o.id)).join(', ').replace(/, (\d+)$/, ' e $1')} no passo «Fotos» para marcar os pontos.<br><br><button class="primary" data-go="fotos">Ir para as fotos</button></div>`}
+    </div><aside class="side" id="side"></aside></div>
+    <div class="next"><button data-go="fotos">‹ Fotos</button><button class="primary" data-go="proposta">Ver proposta ›</button></div>`;
+  renderPlist();
+  if (!ED.slot) { $('#side').innerHTML = ''; return; }
+  const p = s.photos[ED.slot]; if (!ED.active || p.moved?.[ED.active]) ED.active = nextUnplaced(p, slotOf(ED.slot), null);
+  setupCanvas(); renderGuide(); renderSide();
+}
+function renderPlist() {
+  const s = sess(), el = $('#plist'); if (!el) return;
+  el.innerHTML = '';
+  for (const o of markSlots()) {
+    const p = s.photos[o.id], b = document.createElement('button');
+    b.className = `pitem ${o.id === ED.slot ? 'on' : ''} ${p ? '' : 'off'}`;
+    const ks = needKeys(o), done = p ? ks.filter(k => p.moved?.[k]).length : 0;
+    b.innerHTML = `<div><b>${slotNum(o.id)}.</b> ${esc(o.t.replace('Face — ', '').replace('Perfil direito — ', 'Perfil — '))}<div class="pg">${p ? (done === ks.length ? '✓ marcada' : `${done}/${ks.length} pontos`) : 'sem foto'}</div></div>`;
+    const cv = p && renderPhoto(s, o.id, 'plain', { maxW: 120 }); if (cv) b.prepend(cv);
+    b.onclick = () => p ? (ED.slot = o.id, ED.view = null, ED.active = null, renderMarcar()) : (go('fotos'), pickFor(o.id));
+    el.append(b);
+  }
+}
+function curP() { const s = sess(); return { s, p: s.photos[ED.slot], slot: slotOf(ED.slot), img: imgOf(s, ED.slot) }; }
+function sizeCanvas() {
+  const cv = $('#cv'); if (!cv) return false;
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1, ow = ED.cw, oh = ED.ch;
+  if (r.width < 2) return false;
+  ED.cw = r.width; ED.ch = r.height; ED.dpr = dpr;
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  if (ED.view && ow && (ow !== ED.cw || oh !== ED.ch)) { const v = ED.view; v.x += ow / (2 * v.s) - ED.cw / (2 * v.s); v.y += oh / (2 * v.s) - ED.ch / (2 * v.s); }
+  return true;
+}
+const fitS = p => Math.min(ED.cw / p.W, ED.ch / p.H);
+function frame(r) { const s = Math.min(ED.cw / r.w, ED.ch / r.h); return { s, x: r.x + r.w / 2 - ED.cw / (2 * s), y: r.y + r.h / 2 - ED.ch / (2 * s) }; }
+function mouthRect(p, slot) {
+  if (!slot.face || !p.pts?.C1) return { x: 0, y: 0, w: p.W, h: p.H };
+  const a = toDisp(p.pts.C1, p), b = toDisp(p.pts.C2, p), w = Math.max(dist(a, b) * 1.8, p.W * .12), c = mix(a, b, .5);
+  return { x: c.x - w / 2, y: c.y - w * .36, w, h: w * .72 };
+}
+function initialView() {
+  const { p, slot } = curP();
+  return slot.face ? frame(mouthRect(p, slot)) : frame({ x: 0, y: 0, w: p.W, h: p.H });
+}
+function setupCanvas() {
+  const cv = $('#cv'), stage = $('#stage');
+  ro?.disconnect(); ro = new ResizeObserver(() => { if (sizeCanvas()) { if (!ED.view) ED.view = initialView(); draw(); } }); ro.observe(stage);
+  if (sizeCanvas()) { if (!ED.view) ED.view = initialView(); draw(); }
+  cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
+  cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', onUp); cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !ED.ptr.size) cv.style.cursor = ''; });
+  cv.addEventListener('wheel', e => { e.preventDefault(); zoomAt(posOf(e), Math.exp(-e.deltaY * .0015)); }, { passive: false });
+  cv.addEventListener('dblclick', () => toggleMouth());
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+}
+function draw() {
+  const cv = $('#cv'); if (!cv || !ED.slot || !ED.view) return;
+  const { s, p, slot, img } = curP(), v = ED.view, d = ED.dpr, ctx = cv.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!img) return;
+  ctx.setTransform(d * v.s, 0, 0, d * v.s, -v.x * v.s * d, -v.y * v.s * d); ctx.imageSmoothingQuality = 'high';
+  drawLeveled(ctx, img, p, slot);
+  drawOverlay(ctx, p, slot, s, { lw: 1.6 / v.s, handles: true, r: (coarse ? 10 : 7) / v.s, font: 12 / v.s, vs: v.s, sim: ED.sim, labels: ED.labels,
+    aim: ED.g?.type === 'aim' ? ED.g.aim : null, active: ED.active, drag: ED.g?.type === 'drag' ? ED.g.hit : null });
+}
+const posOf = e => { const r = $('#cv').getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+const toImg = q => ({ x: q.x / ED.view.s + ED.view.x, y: q.y / ED.view.s + ED.view.y });
+const toScr = d => ({ x: (d.x - ED.view.x) * ED.view.s, y: (d.y - ED.view.y) * ED.view.s });
+function zoomAt(q, f) {
+  const { p } = curP(), v = ED.view, s2 = clamp(v.s * f, fitS(p) * .6, fitS(p) * 30), ix = q.x / v.s + v.x, iy = q.y / v.s + v.y;
+  v.s = s2; v.x = ix - q.x / s2; v.y = iy - q.y / s2; draw();
+}
+function toggleMouth() {
+  const { p, slot } = curP(), m = frame(mouthRect(p, slot)), f = frame({ x: 0, y: 0, w: p.W, h: p.H });
+  ED.view = Math.abs(ED.view.s - m.s) < m.s * .05 ? f : m; draw();
+}
+function hitHandle(q, type) {
+  const { p, slot } = curP(), D = dispPts(p, slot), tol = type === 'mouse' ? 11 : 24; let best = null, bd = tol;
+  for (const k of visibleKeys(p, slot)) { const sc = toScr(D[k]), d = dist(sc, q); if (d < bd) { bd = d; best = k; } }
+  return best;
+}
+const dispOf = k => { const { p, slot } = curP(); return slot.face ? toDisp(p.pts[k], p) : { ...p.pts[k] }; };
+function setDisp(k, d) { const { p, slot } = curP(); p.pts[k] = slot.face ? toOrig(d, p) : { x: d.x, y: d.y }; }
+const undoKey = () => `${sess().id}|${ED.slot}`;
+function pushUndo(k) { const { p } = curP(), st = ED.undo.get(undoKey()) || []; st.push({ k, pt: p.pts[k] ? { ...p.pts[k] } : null, moved: !!p.moved?.[k] }); if (st.length > 200) st.shift(); ED.undo.set(undoKey(), st); }
+function undo() {
+  const st = ED.undo.get(undoKey()); if (!st?.length) { toast('Nada para anular'); return; }
+  const { p } = curP(), u = st.pop(); if (u.pt) p.pts[u.k] = u.pt; p.moved ||= {}; if (u.moved) p.moved[u.k] = true; else { delete p.moved[u.k]; if (NEED[u.k]) ED.active = u.k; }
+  commit();
+}
+function placeActive(d) {
+  const { p, slot } = curP(), k = ED.active; if (!k) return;
+  pushUndo(k); setDisp(k, d); p.moved ||= {}; p.moved[k] = true;
+  ED.active = nextUnplaced(p, slot, k); navigator.vibrate?.(8);
+  commit();
+}
+let sideRaf = 0;
+function commit(light = false) {
+  save(); draw();
+  if (light) { cancelAnimationFrame(sideRaf); sideRaf = requestAnimationFrame(() => renderSide()); return; }
+  renderGuide(); renderSide(); renderPlist(); renderSteps();
+}
+function showLoupe(q) {
+  const L = $('#loupe'), cv = $('#cv'); if (!L) return;
+  const size = 132, src = size / 3, d = ED.dpr; L.style.display = 'block';
+  let top = q.y - size - 30; if (top < 6) top = q.y + 34;
+  L.style.left = clamp(q.x - size / 2, 6, ED.cw - size - 6) + 'px'; L.style.top = Math.min(top, ED.ch - size - 6) + 'px';
+  const c = L.getContext('2d'); c.fillStyle = '#000'; c.fillRect(0, 0, L.width, L.height);
+  c.drawImage(cv, (q.x - src / 2) * d, (q.y - src / 2) * d, src * d, src * d, 0, 0, L.width, L.height);
+  c.strokeStyle = '#fff'; c.lineWidth = 2; const m = L.width / 2;
+  c.beginPath(); c.moveTo(m - 26, m); c.lineTo(m - 7, m); c.moveTo(m + 7, m); c.lineTo(m + 26, m); c.moveTo(m, m - 26); c.lineTo(m, m - 7); c.moveTo(m, m + 7); c.lineTo(m, m + 26); c.stroke();
+}
+const hideLoupe = () => { const L = $('#loupe'); if (L) L.style.display = 'none'; };
+function onDown(e) {
+  const cv = $('#cv'); cv.setPointerCapture(e.pointerId); const q = posOf(e); ED.ptr.set(e.pointerId, q);
+  if (ED.ptr.size === 2) { const [a, b] = [...ED.ptr.values()]; ED.g = { type: 'pinch', d0: dist(a, b), m0: mix(a, b, .5), v0: { ...ED.view } }; hideLoupe(); draw(); return; }
+  if (ED.ptr.size > 2) return;
+  const hit = hitHandle(q, e.pointerType);
+  ED.g = { type: 'pending', q0: q, hit, v0: { ...ED.view }, pt0: hit ? dispOf(hit) : null, mouse: e.pointerType === 'mouse' };
+  if (!ED.g.mouse && ED.active && !hit) { ED.g.type = 'aim'; ED.g.aim = toImg(q); draw(); showLoupe(q); }
+}
+function onMove(e) {
+  const cv = $('#cv'), q = posOf(e);
+  if (!ED.ptr.has(e.pointerId)) { if (e.pointerType === 'mouse') cv.style.cursor = hitHandle(q, 'mouse') ? 'grab' : ED.active ? 'crosshair' : 'default'; return; }
+  ED.ptr.set(e.pointerId, q); const g = ED.g; if (!g) return;
+  if (g.type === 'pinch') {
+    if (ED.ptr.size < 2) return;
+    const [a, b] = [...ED.ptr.values()], { p } = curP(), m = mix(a, b, .5), s2 = clamp(g.v0.s * dist(a, b) / g.d0, fitS(p) * .6, fitS(p) * 30);
+    const ix = g.m0.x / g.v0.s + g.v0.x, iy = g.m0.y / g.v0.s + g.v0.y; ED.view = { s: s2, x: ix - m.x / s2, y: iy - m.y / s2 }; draw(); return;
+  }
+  if (g.type === 'pending' && dist(q, g.q0) > 6) { g.type = g.hit ? 'drag' : 'pan'; if (g.hit) pushUndo(g.hit); if (g.mouse) cv.style.cursor = g.hit ? 'grabbing' : 'move'; }
+  if (g.type === 'drag') {
+    const d = { x: g.pt0.x + (q.x - g.q0.x) / ED.view.s, y: g.pt0.y + (q.y - g.q0.y) / ED.view.s };
+    setDisp(g.hit, d); draw(); if (!g.mouse) showLoupe(toScr(d)); commit(true);
+  } else if (g.type === 'pan') {
+    ED.view.x = g.v0.x - (q.x - g.q0.x) / ED.view.s; ED.view.y = g.v0.y - (q.y - g.q0.y) / ED.view.s; draw();
+  } else if (g.type === 'aim') { g.aim = toImg(q); draw(); showLoupe(q); }
+}
+function onUp(e) {
+  const g = ED.g; ED.ptr.delete(e.pointerId);
+  if (!g) return;
+  if (g.type === 'pinch') { if (!ED.ptr.size) ED.g = null; return; }
+  ED.g = null; hideLoupe();
+  if (g.type === 'drag') { const { p } = curP(); if (NEED[g.hit]) { p.moved ||= {}; p.moved[g.hit] = true; if (ED.active === g.hit) ED.active = nextUnplaced(p, slotOf(ED.slot), g.hit); } commit(); }
+  else if (g.type === 'aim' && e.type === 'pointerup') placeActive(g.aim);
+  else if (g.type === 'pending' && ED.active) placeActive(toImg(g.q0));
+  else draw();
+}
+function renderGuide() {
+  const g = $('#guide'); if (!g) return;
+  const { s, p, slot } = curP(), ks = needKeys(slot), st = ED.undo.get(undoKey());
+  $('#scalechip').textContent = (() => { const sc = mmpxOf(p, slot, s); return sc ? `Escala ${sc.cal ? 'calibrada' : 'estimada ≈'}` : 'Sem escala'; })();
+  if (ED.active) {
+    const n = NEED[ED.active], G = GROUPS[n.g];
+    g.innerHTML = `${diagram(ED.active)}<div class="gt"><div class="gc"><span class="dot" style="background:${G.col}">${G.letter}</span>${G.t} · ponto ${ks.indexOf(ED.active) + 1} de ${ks.length}</div>
+      <b>${esc(n.name)}</b><div class="small muted">${esc(n.ins)} ${coarse ? 'Deslize o dedo para afinar com a lupa e solte para colocar.' :'Clique para colocar; arraste um ponto para o ajustar; roda do rato para zoom.'}</div></div>
+      <div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button><button data-ed="skip">Saltar ›</button></div>`;
+  } else {
+    const nx = markSlots().find(o => o.id !== ED.slot && s.photos[o.id] && needKeys(o).some(k => !s.photos[o.id].moved?.[k]));
+    g.innerHTML = `<div class="gt"><b>✓ Todos os pontos desta foto estão marcados</b><div class="small muted">Pode ajustar qualquer ponto arrastando-o${coarse ? '' : ' (Ctrl+Z anula)'}. Para voltar a colocar um ponto, escolha-o na lista.</div></div>
+      <div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button>${nx ? `<button class="primary" data-mark="${nx.id}">Foto ${slotNum(nx.id)} ›</button>` : '<button class="primary" data-go="proposta">Ver proposta ›</button>'}</div>`;
+  }
+}
+function renderSide() {
+  const el = $('#side'); if (!el || !ED.slot) return;
+  const { s, p, slot } = curP(), sc = mmpxOf(p, slot, s), rows = findings(s).filter(r => r.src === ED.slot && !r.todo);
+  const groupsHtml = slot.groups.map(g => { const G = GROUPS[g];
+    return `<div class="gh"><span class="dot" style="background:${G.col}">${G.letter}</span>${G.t}</div><div class="plst">${G.need.map(([k, lbl]) =>
+      `<button class="pbtn ${p.moved?.[k] ? 'done' : ''} ${ED.active === k ? 'act' : ''}" data-key="${k}">${p.moved?.[k] ? '✓' : '○'} ${esc(lbl)}</button>`).join('')}</div>`; }).join('');
+  const ks = needKeys(slot), done = ks.filter(k => p.moved?.[k]).length;
+  el.innerHTML = `<div class="card"><h2>Pontos <small>${done}/${ks.length} · toque num ponto para o (re)colocar</small></h2>${groupsHtml}</div>
+    <div class="card"><h2>Medições desta foto</h2>${rows.length ? `<table class="mini">${rows.map(r => { const st = statusOf(r);
+      return `<tr><td style="width:26px"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span></td><td><b>${esc(r.crit)}</b><br><span class="muted">${esc(r.measured)}</span>${r.prop ? `<br><span style="color:#9be8dc">${esc(cap(r.prop))}</span>` : ''}</td></tr>`; }).join('')}</table>`
+      : '<p class="small muted" style="margin:0">Aparecem quando os pontos de um grupo estiverem todos colocados.</p>'}</div>
+    <div class="card"><h2>Ajustes</h2>
+      ${slot.face ? `<label class="fld"><span>Nivelamento pela bipupilar: ${fmt((p.rot || 0) * 180 / Math.PI)}°${p.det === 'ok' ? ' (automático)' : ''}</span><input type="range" min="-15" max="15" step="0.1" value="${((p.rot || 0) * 180 / Math.PI).toFixed(1)}" data-rot></label>
+        <button data-ed="redetect" style="margin:6px 0 12px">Repor deteção automática</button>` : ''}
+      <div class="small"><b>Escala:</b> ${sc ? esc(cap(sc.how)) + (sc.cal ? '' : ' — valores em mm aproximados') : 'sem escala nesta foto'}</div>
+      <label class="chk small"><input type="checkbox" data-cal ${p.calOn ? 'checked' : ''}> Calibrar com uma medida conhecida (ex.: largura do 11)</label>
+      ${p.calOn ? `<label class="fld"><span>Distância entre os pontos amarelos ↔ (mm)</span><input type="number" inputmode="decimal" step="0.1" data-calmm value="${p.calMm}"></label>` : ''}</div>`;
+  $('[data-rot]', el)?.addEventListener('input', e => { p.rot = parseFloat(e.target.value) * Math.PI / 180; draw(); save(); });
+  $('[data-rot]', el)?.addEventListener('change', () => renderSide());
+  $('[data-cal]', el).onchange = e => {
+    p.calOn = e.target.checked;
+    if (p.calOn) { const c = toImg({ x: ED.cw / 2, y: ED.ch / 2 }), w = 60 / ED.view.s; setDisp('S1', { x: c.x - w, y: c.y }); setDisp('S2', { x: c.x + w, y: c.y }); toast('Arraste os pontos amarelos ↔ para os extremos da medida conhecida'); }
+    commit();
+  };
+  $('[data-calmm]', el)?.addEventListener('input', e => { p.calMm = parseNum(e.target.value) || 0; save(); renderGuide(); });
+}
+function editorAction(a) {
+  const { p, slot } = curP();
+  if (a === 'zin') zoomAt({ x: ED.cw / 2, y: ED.ch / 2 }, 1.4);
+  else if (a === 'zout') zoomAt({ x: ED.cw / 2, y: ED.ch / 2 }, 1 / 1.4);
+  else if (a === 'fit') { ED.view = frame({ x: 0, y: 0, w: p.W, h: p.H }); draw(); }
+  else if (a === 'mouth') { ED.view = frame(mouthRect(p, slot)); draw(); }
+  else if (a === 'undo') undo();
+  else if (a === 'skip') { ED.active = nextUnplaced(p, slot, ED.active); renderGuide(); renderSide(); }
+  else if (a === 'sim') { ED.sim = !ED.sim; $('[data-ed=sim]')?.classList.toggle('on', ED.sim); draw(); }
+  else if (a === 'lbl') { ED.labels = !ED.labels; $('[data-ed=lbl]')?.classList.toggle('on', ED.labels); draw(); }
+  else if (a === 'redetect') {
+    const A = analyze(imgOf(sess(), ED.slot), p.W, p.H);
+    if (A) { setupFace(p, A); toast('Deteção automática reposta (os pontos marcados mantêm-se)', 'ok'); } else toast('Face não detetada nesta foto', 'bad');
+    commit();
+  }
+}
+
+// ================= passo 4: proposta =================
+function renderProposta() {
+  const s = sess(), el = $('[data-step=proposta]'), f = s.func;
+  el.innerHTML = `<div class="sumchips" id="sumchips"></div><div class="fcards" id="fcards"></div>
+    <div class="card"><h2>Funcional <small>não medido em fotografia</small></h2><div class="grid">
+      <label class="fld"><span>Esquema oclusal</span><select data-func="esquema"><option value="">—</option>${ESQUEMAS.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>
+      <label class="fld"><span>Guia anterior</span><input type="text" data-func="guia" value="${esc(f.guia || '')}" placeholder="ex.: manter guia atual"></label>
+      <label class="fld"><span>Inclinação condilar (°)</span><input type="number" inputmode="decimal" data-func="incl" value="${esc(f.incl || '')}"></label>
+      <label class="fld"><span>Ângulo de Bennett (°)</span><input type="number" inputmode="decimal" data-func="bennett" value="${esc(f.bennett || '')}"></label>
+      <label class="chk"><input type="checkbox" data-func="brux" ${f.brux ? 'checked' : ''}> Paciente bruxómano</label></div></div>
+    <div class="card"><h2>Considerações para o técnico <small>preenchidas a partir da proposta; pode editar</small></h2><div class="cons" id="consForm"></div></div>
+    <details class="card"><summary>Limiares usados nas propostas</summary><div class="grid" id="rulesF"></div>
+      <p class="small muted">Por defeito são limiares de perceção publicados; pode apertá-los para a app propor correções mais cedo. A proposta é um apoio à decisão e deve ser sempre validada clinicamente.</p>
+      <button data-act="resetRules">Repor valores por defeito</button></details>
+    <div class="next"><button data-go="marcar">‹ Marcação</button><button class="primary" data-go="exportar">Continuar para exportar ›</button></div>`;
+  $('[data-func=esquema]', el).value = f.esquema || '';
+  for (const inp of $$('[data-func]', el)) inp.addEventListener(inp.type === 'checkbox' ? 'change' : 'input', () => { f[inp.dataset.func] = inp.type === 'checkbox' ? inp.checked : inp.value; save(); });
+  $('#rulesF').innerHTML = Object.entries(RULES).map(([k, [, l]]) => `<label class="fld"><span>${esc(l)}</span><input type="number" inputmode="decimal" step="0.5" data-rule="${k}" value="${rule(k)}"></label>`).join('');
+  for (const inp of $$('[data-rule]', el)) inp.addEventListener('input', () => { S.settings.rules[inp.dataset.rule] = inp.value; saveSettings(); refreshProposta(); });
+  renderConsForm(); refreshProposta();
+}
+function refreshProposta() {
+  const s = sess(), rows = findings(s), cnt = { bad: 0, warn: 0, ok: 0, na: 0 };
+  rows.forEach(r => cnt[statusOf(r)]++);
+  $('#sumchips').innerHTML = [['bad', 'a corrigir'], ['warn', 'no limite'], ['ok', 'dentro da referência'], ['na', 'por medir']].filter(([k]) => cnt[k])
+    .map(([k, l]) => `<span class="tag ${k === 'bad' ? 'warn' : k === 'ok' ? 'ok' : ''}"><span class="st ${k}" style="width:16px;height:16px;font-size:10px;margin-right:4px">${ICON[k]}</span>${cnt[k]} ${l}</span>`).join('');
+  $('#fcards').innerHTML = rows.map(r => {
+    const st = statusOf(r), d = decision(s, r);
+    let body = '';
+    if (r.todo) body = `<div class="ms warn-t">${esc(r.todo)}${r.go ? ` <button class="pbtn" data-mark="${r.go}">Marcar</button>` : ''}</div>`;
+    else {
+      body = `<div class="ms"><span class="muted">Medido:</span> ${esc(r.measured)}</div>`;
+      if (r.prop) body += `<div class="seg" data-dec="${r.key}">${[['accept', 'Aceitar'], ['edit', 'Editar'], ['ignore', 'Ignorar']].map(([v, l]) => `<button data-v="${v}" class="${d === v ? 'on' : ''}">${l}</button>`).join('')}</div>` +
+        (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>`);
+      else body += st === 'warn' ? '<div class="small warn-t">Perto do limite — Manter (avaliar clinicamente)</div>' : '<div class="small ok-t">Dentro da referência — Manter</div>';
+    }
+    return `<div class="fc ${st}"><div class="hd"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span><b>${esc(r.crit)}</b><button class="info" data-ref="${r.key}" aria-label="Ver referência">i</button></div>
+      <div class="ref" id="ref-${r.key}" hidden>${esc(r.ref)}</div>${body}</div>`;
+  }).join('');
+  for (const ta of $$('[data-dect]')) ta.addEventListener('input', () => { s.decisions[ta.dataset.dect] = { s: 'edit', t: ta.value }; save(); updateConsValues(); });
+  updateConsValues(rows); renderSteps();
+}
+function renderConsForm() {
+  const s = sess(), el = $('#consForm');
+  $('#vitaList').innerHTML = VITA.map(v => `<option value="${v}">`).join('');
+  el.innerHTML = CONS.map(([f, l]) => {
+    let w;
+    if (f === 'cor') w = `<input type="text" list="vitaList" data-cor value="${esc(s.cor || '')}" placeholder="ex.: BL3 (escala VITA)" autocomplete="off">`;
+    else if (f === 'dvo') w = `<div class="row wr"><select data-dvo="mode" style="flex:2;min-width:160px"><option value="">Usar proposta</option><option>Manter</option><option>Aumentar</option><option>Diminuir</option></select>
+      <input type="number" inputmode="decimal" step="0.5" data-dvo="mm" placeholder="mm" value="${esc(s.dvo.mm || '')}" style="flex:1;min-width:80px"></div><div class="small muted" data-dvotxt style="margin-top:4px"></div>`;
+    else w = `<div class="fw"><textarea data-cons="${f}" rows="${f === 'notas' ? 3 : 1}"></textarea><button class="reset" data-reset="${f}" title="Repor proposta" hidden>↺</button></div>` +
+      (f === 'notas' ? `<div class="chips" id="phrases"></div>` : '');
+    return `<div class="lb">${l}${f === 'notas' ? '<small>frases rápidas abaixo</small>' : ''}</div><div>${w}</div>`;
+  }).join('');
+  $('[data-dvo=mode]', el).value = s.dvo.mode || '';
+  for (const inp of $$('[data-dvo]', el)) inp.addEventListener('input', () => { s.dvo[inp.dataset.dvo] = inp.value; save(); updateConsValues(); });
+  $('[data-cor]', el).addEventListener('input', e => { s.cor = e.target.value; save(); });
+  for (const ta of $$('[data-cons]', el)) ta.addEventListener('input', () => { const f = ta.dataset.cons; s.manual[f] = true; s.cons[f] = ta.value; save(); $(`[data-reset=${f}]`).hidden = f === 'notas'; });
+  renderPhrases(); updateConsValues();
+}
+let phraseEdit = false;
+function renderPhrases() {
+  const el = $('#phrases'); if (!el) return;
+  el.innerHTML = S.settings.phrases.map((t, i) => `<button class="chip" data-phrase="${i}">${phraseEdit ? '✕ ' : '+ '}${esc(t)}</button>`).join('') +
+    `<button class="chip add" data-act="addPhrase">＋ Nova frase</button><button class="chip" data-act="editPhrases">${phraseEdit ? 'Concluir' : 'Editar frases'}</button>`;
+}
+function updateConsValues(rows) {
+  const s = sess(), vals = composeCons(s, rows);
+  for (const ta of $$('[data-cons]')) { const f = ta.dataset.cons; if (document.activeElement !== ta) ta.value = vals[f] ?? ''; const r = $(`[data-reset=${f}]`); if (r) r.hidden = !s.manual[f] || f === 'notas'; }
+  const dt = $('[data-dvotxt]'); if (dt) dt.textContent = `No PowerPoint: «${vals.dvo}»`;
+}
+
+// ================= passo 5: exportar =================
+function missing(s, o) {
+  const m = [], i = S.c.info;
+  if (!(i.paciente || i.codigo)) m.push('Indique o nome ou o código do paciente (passo «Caso»).');
+  if (o.anon && !i.codigo) m.push('Para anonimizar, indique o código do paciente (passo «Caso»).');
+  if (!Object.keys(s.photos).length) m.push('Carregue pelo menos uma fotografia.');
+  return m;
+}
+function slidePlan(s, o) {
+  const plan = [{ kind: 'cover' }];
+  for (const sl of SLOTS) {
+    const p = s.photos[sl.id]; if (!p || !imgOf(s, sl.id)) continue;
+    plan.push({ kind: 'photo', slot: sl.id, mode: 'plain' });
+    if (sl.lines && (sl.face || groupOk(p, 'prof'))) plan.push({ kind: 'photo', slot: sl.id, mode: 'lines' });
+    if (o.sim && hasSim(p, sl, s)) plan.push({ kind: 'photo', slot: sl.id, mode: 'sim' });
+  }
+  if (o.summary) { const rows = findings(s).filter(r => !r.todo), n = Math.ceil(rows.length / 6); for (let i = 0; i < n; i++) plan.push({ kind: 'summary', rows: rows.slice(i * 6, i * 6 + 6), part: n > 1 ? `${i + 1}/${n}` : '' }); }
+  plan.push({ kind: 'cons' });
+  return plan;
+}
+function coverLines(s, o) {
+  const i = S.c.info, name = o.anon ? i.codigo : i.paciente || i.codigo;
+  const rows = INFO_FIELDS.filter(([k]) => !['paciente', 'codigo'].includes(k)).map(([k, l]) => [l, i[k] || '']);
+  if (S.c.sessions.length > 1) rows.push(['Prova', `${s.name}${s.date ? ` (${new Date(s.date).toLocaleDateString('pt-PT')})` : ''}`]);
+  return { name, rows };
+}
+function consLines(s) {
+  const vals = composeCons(s), out = [];
+  for (const [f, l] of CONS) {
+    const v = (vals[f] || '').trim(); if (!v) continue;
+    if (f === 'notas') v.split('\n').filter(x => x.trim()).forEach(x => out.push(['', x.trim()]));
+    else out.push([l, v]);
+    if (f === 'suporte' || (f === 'plano' && !vals.suporte)) out.push(...funcLines(s));
+  }
+  if (!vals.suporte && !vals.plano) out.push(...funcLines(s));
+  return out;
+}
+function renderExportar() {
+  const s = sess(), o = S.settings.exp, el = $('[data-step=exportar]');
+  const draw = () => {
+    const miss = missing(s, o), plan = slidePlan(s, o);
+    el.innerHTML = `<div class="card"><h2>Exportar para o técnico</h2>
+      ${miss.length ? `<ul class="warns">${miss.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : '<p class="small ok-t">✓ Pronto para exportar</p>'}
+      <label class="chk"><input type="checkbox" data-opt="summary" ${o.summary ? 'checked' : ''}> Incluir diapositivo-resumo da análise (medido, referência e indicação)</label>
+      <label class="chk"><input type="checkbox" data-opt="sim" ${o.sim ? 'checked' : ''}> Incluir diapositivos de simulação (posição alvo sobre a foto)</label>
+      <label class="chk"><input type="checkbox" data-opt="anon" ${o.anon ? 'checked' : ''}> Anonimizar: código em vez do nome e barra nos olhos</label>
+      <div class="acts"><button class="primary" data-act="pptx" ${miss.length ? 'disabled' : ''}>Exportar PowerPoint</button><button data-act="caseFile">Exportar ficheiro do caso</button></div>
+      <p class="small muted">As fotografias são processadas apenas neste dispositivo; ao exportar, os metadados das fotos (EXIF, localização) são removidos.</p></div>
+      <div class="card"><h2>Pré-visualização <small>${plan.length} diapositivos</small></h2><div class="slides" id="slides"></div></div>
+      <div class="next"><button data-go="proposta">‹ Proposta</button></div>`;
+    for (const inp of $$('[data-opt]', el)) inp.onchange = () => { o[inp.dataset.opt] = inp.checked; saveSettings(); draw(); };
+    const wrap = $('#slides'), K = { plain: '', lines: 'linhas', sim: 'simulação' };
+    plan.forEach((it, n) => {
+      const d = document.createElement('div'); d.className = 'sl';
+      if (it.kind === 'photo') { const c = renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
+      else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx"><b>Paciente: ${esc(c.name || '')}</b>${c.rows.map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
+      else if (it.kind === 'summary') d.innerHTML = `<div class="tx"><b>Análise ${it.part}</b>${it.rows.map(r => `<div>${ICON[statusOf(r)]} ${esc(r.crit)}</div>`).join('')}</div>`;
+      else d.innerHTML = `<div class="tx"><b style="text-align:center">Considerações</b>${consLines(s).map(([l, v]) => `<div>${l ? `<b style="display:inline;font-size:inherit">${esc(l)}:</b> ` : ''}${esc(v)}</div>`).join('')}</div>`;
+      d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
+    });
+  };
+  draw();
+}
+function buildPres(s, o) {
+    const SW = 14.222, SH = 10.667, FONT = 'Helvetica Neue', WHITE = 'FFFFFF';
+    const pres = new PptxGenJS(); pres.defineLayout({ name: 'LAB', width: SW, height: SH }); pres.layout = 'LAB';
+    pres.defineSlideMaster({ title: 'PRETO', background: { color: '000000' } });
+    const add = () => pres.addSlide({ masterName: 'PRETO' });
+    for (const it of slidePlan(s, o)) {
+      const sl = add();
+      if (it.kind === 'cover') {
+        const c = coverLines(s, o);
+        sl.addText(`Paciente: ${c.name || ''}`, { x: .76, y: .48, w: 12.7, h: 1.1, fontFace: FONT, fontSize: 38, bold: true, color: WHITE, isTextBox: true });
+        sl.addText(c.rows.flatMap(([l, v], i) => [{ text: `${l}: `, options: { bold: true } }, { text: v, options: { breakLine: i < c.rows.length - 1 } }]),
+          { x: .76, y: 2, w: 12.7, h: 8.3, fontFace: FONT, fontSize: 26, color: WHITE, valign: 'top', paraSpaceAfter: 22, isTextBox: true });
+      } else if (it.kind === 'photo') {
+        const c = renderPhoto(s, it.slot, it.mode, { anon: o.anon }), k = Math.min((SW - .4) / c.width, (SH - .4) / c.height), w = c.width * k, h = c.height * k;
+        sl.addImage({ data: c.toDataURL('image/jpeg', .92), x: (SW - w) / 2, y: (SH - h) / 2, w, h, altText: `${slotOf(it.slot).t}${it.mode === 'lines' ? ' — linhas de referência' : it.mode === 'sim' ? ' — simulação da posição alvo' : ''}` });
+      } else if (it.kind === 'summary') {
+        sl.addText(`Análise${it.part ? ` (${it.part})` : ''}`, { x: .6, y: .35, w: 13, h: .9, fontFace: FONT, fontSize: 34, bold: true, color: WHITE, isTextBox: true });
+        const hd = ['Critério', 'Medido', 'Referência', 'Indicação'].map(t => ({ text: t, options: { bold: true, fill: { color: '1F2228' } } }));
+        const body = it.rows.map(r => [`${ICON[statusOf(r)]}  ${r.crit}`, r.measured, r.refShort, r.prop ? (decision(s, r) === 'ignore' ? 'Ignorado' : cap(decidedText(s, r))) : 'Manter']);
+        sl.addTable([hd, ...body], { x: .5, y: 1.45, w: 13.2, colW: [2.8, 3.4, 2.8, 4.2], fontFace: FONT, fontSize: 13, color: WHITE, fill: { color: '000000' }, border: { type: 'solid', pt: .75, color: '3A3F48' }, valign: 'top', margin: .08 });
+      } else {
+        sl.addText('Considerações', { x: .76, y: .48, w: 12.7, h: 1.1, fontFace: FONT, fontSize: 44, bold: true, color: WHITE, align: 'center', isTextBox: true });
+        const items = consLines(s), runs = items.flatMap(([l, v], i) => { const last = { text: v, options: { breakLine: i < items.length - 1 } }; return l ? [{ text: `${l}: `, options: { bold: true } }, last] : [last]; });
+        const chars = items.reduce((n, [l, v]) => n + l.length + v.length, 0), size = chars > 1300 ? 15 : chars > 1000 ? 17 : chars > 700 || items.length > 11 ? 20 : 24;
+        if (runs.length) sl.addText(runs, { x: .63, y: 1.67, w: 12.96, h: 8.6, fontFace: FONT, fontSize: size, color: WHITE, valign: 'top', paraSpaceAfter: 8, isTextBox: true });
+      }
+    }
+    return pres;
+}
+async function exportPptx() {
+  if (!window.PptxGenJS) { toast('Biblioteca de exportação não carregada — recarregue a página', 'bad'); return; }
+  const s = sess(), o = S.settings.exp, btn = $('[data-act=pptx]'); if (btn) { btn.disabled = true; btn.textContent = 'A exportar…'; }
+  try {
+    const pres = buildPres(s, o);
+    const nm = ((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '');
+    if (await saveFile(await pres.write({ outputType: 'blob' }), `Comunicação Lab - ${nm}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}.pptx`)) toast('PowerPoint exportado', 'ok');
+  } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'bad'); }
+  if (btn) { btn.disabled = false; btn.textContent = 'Exportar PowerPoint'; }
+}
+const blobToDataURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+// Na versão publicada (claude.ai) a página não pode descarregar ficheiros sozinha: usa a capacidade «downloads»,
+// que pede confirmação ao utilizador. Devolve true se o ficheiro foi entregue.
+async function saveFile(blob, name) {
+  const dl = window.LAB_CFG?.artifact && window.claude?.use ? await window.claude.use('downloads').catch(() => null) : null;
+  if (!dl) { if (window.LAB_CFG?.artifact) { toast('Este ambiente não permite guardar ficheiros — abra a app num navegador', 'bad'); return false; } download(blob, name); return true; }
+  try { await dl.save({ filename: name, data: blob }); return true; }
+  catch (e) {
+    const msg = { declined: 'Gravação cancelada', rate_limited: 'Já há um pedido de gravação aberto — tente de novo dentro de momentos', host_unavailable: 'Esta app não consegue guardar ficheiros — abra a página num navegador' }[e?.code] || 'Não foi possível guardar o ficheiro';
+    toast(msg, e?.code === 'declined' ? '' : 'bad'); return false;
+  }
+}
+async function exportCaseFile(id = S.c?.id) {
+  const c = await DB.get('cases', id); if (!c) return;
+  const blobs = {};
+  for (const s of c.sessions) for (const slot of Object.keys(s.photos)) { const b = await DB.get('blobs', bk(s.id, slot, c.id)); if (b) blobs[`${s.id}|${slot}`] = await blobToDataURL(b); }
+  const nm = (c.info.paciente || c.info.codigo || 'caso').replace(/[\\/:*?"<>|]/g, '');
+  if (await saveFile(new Blob([JSON.stringify({ format: 'comunicacao-lab', version: 1, case: c, blobs })], { type: 'application/json' }), `${nm}.lab.json`)) toast('Ficheiro do caso exportado — contém as fotografias: guarde-o em local seguro', 'ok');
+}
+async function importCaseFile(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.format !== 'comunicacao-lab' || !data.case?.sessions) throw new Error('formato desconhecido');
+    const c = data.case; c.id = uid(); c.updated = Date.now();
+    for (const [k, url] of Object.entries(data.blobs || {})) { const [sid, slot] = k.split('|'); await DB.put('blobs', bk(sid, slot, c.id), await (await fetch(url)).blob()); }
+    await DB.put('cases', c.id, c); toast('Caso importado', 'ok'); openCase(c.id, 'caso');
+  } catch (e) { console.error(e); toast('Não foi possível importar: ficheiro inválido', 'bad'); }
+}
+
+// ================= comparar provas =================
+async function renderComparar() {
+  const c = S.c, el = $('[data-step=comparar]');
+  if (c.sessions.length < 2) { el.innerHTML = `<div class="empty-state">Crie uma segunda prova para comparar a evolução entre consultas.<br><br><button class="primary" data-act="addSess">+ Nova prova</button></div>`; return; }
+  S.cmp ||= { a: c.si > 0 ? c.si - 1 : 0, b: c.si > 0 ? c.si : 1, slot: 'sorA' };
+  const A = c.sessions[S.cmp.a], B = c.sessions[S.cmp.b];
+  await loadSessionImgs(A); await loadSessionImgs(B);
+  const opts = sel => c.sessions.map((s, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+  const slots = SLOTS.filter(o => A.photos[o.id] || B.photos[o.id]);
+  if (!slots.some(o => o.id === S.cmp.slot)) S.cmp.slot = slots[0]?.id;
+  const fa = findings(A), fb = findings(B);
+  el.innerHTML = `<div class="card"><h2>Comparar provas</h2><div class="grid">
+      <label class="fld"><span>Antes</span><select data-cmp="a">${opts(S.cmp.a)}</select></label>
+      <label class="fld"><span>Depois</span><select data-cmp="b">${opts(S.cmp.b)}</select></label>
+      <label class="fld"><span>Fotografia</span><select data-cmp="slot">${slots.map(o => `<option value="${o.id}" ${o.id === S.cmp.slot ? 'selected' : ''}>${slotNum(o.id)}. ${esc(o.t)}</option>`).join('')}</select></label></div></div>
+    <div class="card"><div class="cmp"><div><h3>${esc(A.name)}</h3><div id="cmpA" class="small muted">sem foto</div></div><div><h3>${esc(B.name)}</h3><div id="cmpB" class="small muted">sem foto</div></div></div></div>
+    <div class="card"><h2>Evolução das medições</h2><div style="overflow-x:auto"><table class="cmpt"><tr><th>Critério</th><th>${esc(A.name)}</th><th>${esc(B.name)}</th></tr>
+      ${fa.map((r, i) => { const q = fb[i], cell = x => x.todo ? '<span class="muted">—</span>' : `<span class="st ${statusOf(x)}" style="width:18px;height:18px;font-size:10px">${ICON[statusOf(x)]}</span> ${esc(x.measured)}`;
+        return `<tr><td>${esc(r.crit)}</td><td>${cell(r)}</td><td>${cell(q)}</td></tr>`; }).join('')}</table></div></div>
+    <div class="next"><button data-go="proposta">‹ Voltar à proposta</button></div>`;
+  for (const [id, s] of [['#cmpA', A], ['#cmpB', B]]) { const sl = slotOf(S.cmp.slot), cv = S.cmp.slot && renderPhoto(s, S.cmp.slot, sl?.lines ? 'lines' : 'plain', { maxW: 900 }); if (cv) { $(id).innerHTML = ''; $(id).append(cv); } }
+  for (const s of $$('[data-cmp]', el)) s.onchange = () => { S.cmp[s.dataset.cmp] = s.dataset.cmp === 'slot' ? s.value : +s.value; renderComparar(); };
+}
+
+// ================= eventos globais =================
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-go],[data-act],[data-mark],[data-key],[data-ed],[data-ref],[data-phrase],[data-dec] button,[data-open],[data-cmenu],[data-sopen],[data-sdel],[data-reset]');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.cmenu) { e.stopPropagation(); return caseMenu(d.cmenu); }
+  if (d.go) return go(d.go);
+  if (d.open) return openCase(d.open, 'caso');
+  if (d.mark) return openMark(d.mark);
+  if (d.ed) return editorAction(d.ed);
+  if (d.key) { ED.active = d.key; renderGuide(); renderSide(); toast(`Toque na foto para colocar: ${NEED[d.key].name}`); return; }
+  if (d.ref) { const r = $('#ref-' + d.ref); r.hidden = !r.hidden; return; }
+  if (d.sopen) return switchSession(+d.sopen);
+  if (d.sdel) return deleteSession(+d.sdel);
+  if (d.reset) { const s = sess(); delete s.manual[d.reset]; delete s.cons[d.reset]; save(); updateConsValues(); return; }
+  if (d.phrase != null) {
+    const i = +d.phrase, s = sess();
+    if (phraseEdit) { S.settings.phrases.splice(i, 1); saveSettings(); renderPhrases(); return; }
+    const cur = composeCons(s).notas; s.manual.notas = true; s.cons.notas = (cur ? cur.replace(/\s+$/, '') + '\n' : '') + S.settings.phrases[i]; save(); updateConsValues(); return;
+  }
+  if (t.closest('[data-dec]')) { const key = t.closest('[data-dec]').dataset.dec, s = sess(), v = t.dataset.v, r = findings(s).find(x => x.key === key);
+    s.decisions[key] = { s: v, t: s.decisions[key]?.t ?? cap(r?.prop || '') }; save(); refreshProposta(); return; }
+  switch (d.act) {
+    case 'new': return createCase();
+    case 'import': return $('#fileCase').click();
+    case 'pick': return $('#fileMulti').click();
+    case 'addSess': return addSession();
+    case 'pptx': return exportPptx();
+    case 'caseFile': return exportCaseFile();
+    case 'resetRules': S.settings.rules = {}; saveSettings(); return renderProposta();
+    case 'editPhrases': phraseEdit = !phraseEdit; return renderPhrases();
+    case 'addPhrase': { const v = await ask('Nova frase rápida para as notas:', 'Guardar', false, ''); if (v && v.trim()) { S.settings.phrases.push(v.trim()); saveSettings(); renderPhrases(); } return; }
+  }
+});
+function caseMenu(id) {
+  openDlg(`<div class="dlg"><div class="dlg-h"><b>Caso</b><button class="ghost" data-x>✕</button></div><div class="acts" style="flex-direction:column;align-items:stretch">
+    <button data-m="open" class="primary">Abrir</button><button data-m="file">Exportar ficheiro do caso</button><button data-m="del" class="danger">Apagar caso</button></div></div>`, true);
+  $('[data-x]', dlg).onclick = () => dlg.close();
+  $('[data-m=open]', dlg).onclick = () => { dlg.close(); openCase(id, 'caso'); };
+  $('[data-m=file]', dlg).onclick = () => { dlg.close(); exportCaseFile(id); };
+  $('[data-m=del]', dlg).onclick = () => { dlg.close(); deleteCase(id); };
+}
+$('#fileMulti').onchange = e => { const f = [...e.target.files]; e.target.value = ''; addFiles(f); };
+$('#fileOne').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length && pickTarget) addFiles(f, pickTarget); };
+$('#fileCase').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importCaseFile(f); };
+$('#btnBack').onclick = () => history.state?.app ? history.back() : showHome();
+$('#btnCompare').onclick = () => go('comparar');
+$('#sessSel').onchange = e => { const v = e.target.value; if (v === 'new') { e.target.value = S.c.si; addSession(); } else switchSession(+v); };
+window.addEventListener('popstate', () => route());
+document.addEventListener('keydown', e => {
+  if (S.step !== 'marcar' || !S.c || $('#casePage').hidden || dlg.open || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  else if (e.key === 'Tab' && ED.active) { e.preventDefault(); editorAction('skip'); }
+  else if (e.key === '+' || e.key === '=') editorAction('zin');
+  else if (e.key === '-') editorAction('zout');
+  else if (e.key === '0') editorAction('fit');
+});
+function route() {
+  const m = location.hash.match(/^#c\/([^/]+)\/(\w+)/);
+  if (m) { if (S.c?.id === m[1]) go(m[2], 'none'); else openCase(m[1], m[2], 'none'); }
+  else showHome('none');
+}
+
+// ================= arranque =================
+(async function init() {
+  await DB.open();
+  const st = await DB.get('settings', 'main').catch(() => null);
+  if (st) S.settings = { ...S.settings, ...st, exp: { ...S.settings.exp, ...(st.exp || {}) } };
+  try { if (!window.LAB_CFG?.artifact && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch { /* sem cache offline */ }
+  try { navigator.storage?.persist?.().catch(() => {}); } catch { /* armazenamento não persistente */ }
+  route();
+  detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
+})();
+window.__lab = { S, sess, findings, renderPhoto, buildPres, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
