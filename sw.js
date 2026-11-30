@@ -1,6 +1,6 @@
 // Guarda a app em cache para funcionar sem internet; procura sempre a versão mais recente quando há ligação.
-const CACHE = 'lab-v7';
-const CORE = ['./', 'index.html', 'app.js?v=8', 'app.css?v=8', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+const CACHE = 'lab-v8';
+const CORE = ['./', 'index.html', 'app.js?v=9', 'app.css?v=9', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'vendor/pptxgen.bundle.js', 'vendor/jspdf.umd.min.js', 'vendor/vision_bundle.js', 'vendor/face_landmarker.task',
   'vendor/wasm/vision_wasm_internal.js', 'vendor/wasm/vision_wasm_internal.wasm',
   'vendor/wasm/vision_wasm_nosimd_internal.js', 'vendor/wasm/vision_wasm_nosimd_internal.wasm'];

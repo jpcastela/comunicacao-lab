@@ -50,8 +50,8 @@ const GROUPS = {
   rest: { t: 'Exposição em repouso', letter: 'R', col: '#c58bff', auto: ['RL'], need: [
     ['RI', 'bordo IC', 'Bordo incisal do IC', 'Toque no bordo incisal do 11 (ou do 21) visível em repouso.']] },
   smile: { t: 'Exposição no sorriso', letter: 'S', col: '#c58bff', auto: ['SL'], need: [
-    ['SZ', 'zénite 11', 'Zénite gengival do 11', 'Toque no ponto mais apical da margem gengival do 11.'],
-    ['SI', 'bordo 11', 'Bordo incisal do 11', 'Toque no ponto médio do bordo incisal do 11.']] },
+    ['SI', 'bordo 11', 'Bordo incisal do 11', 'Toque no ponto médio do bordo incisal do 11.'],
+    ['SZ', 'zénite 11', 'Zénite gengival do 11', 'Toque no ponto mais apical da margem gengival do 11. Se o lábio o cobrir, use «Zénite não visível».']] },
   teeth: { t: 'Dentes anteriores', letter: 'D', col: '#ffb347', auto: [], need: [
     ['T0', '13 dist.', 'Face distal do 13', 'Toque no limite distal visível do 13 (à esquerda na imagem).'],
     ['T1', '13|12', 'Contacto 13 | 12', 'Toque no ponto de contacto entre 13 e 12.'],
@@ -337,9 +337,16 @@ function measure(p, slot, s) {
   const xs = [D.C1.x, D.D1.x, D.D2.x, D.C2.x].sort((a, b) => a - b), w = xs[3] - xs[0] || 1;
   m.cbR = (xs[1] - xs[0]) / w * 100; m.cbL = (xs[3] - xs[2]) / w * 100; m.cbT = m.cbR + m.cbL;
   m.restMm = k(D.RI.y - D.RL.y);                           // >0: bordo abaixo do lábio superior
-  const crown = D.SI.y - D.SZ.y;
-  m.gingMm = k(Math.max(0, D.SZ.y - D.SL.y));
-  m.expoPct = crown > 0 ? clamp((D.SI.y - D.SL.y) / crown, 0, 1) * 100 : null;
+  m.zHidden = !!p.hid?.SZ; m.visMm = k(Math.max(0, D.SI.y - D.SL.y));
+  if (m.zHidden) {
+    const a = s.photos.afast, ma = a && slot.id !== 'afast' && groupOk(a, 'teeth') ? measure(a, slotOf('afast'), s) : null;
+    m.crownMm = ma?.crown11Mm ?? null; m.gingMm = 0;
+    m.expoPct = m.crownMm && m.visMm != null ? clamp(m.visMm / m.crownMm, 0, 1) * 100 : null;
+  } else {
+    const crown = D.SI.y - D.SZ.y;
+    m.gingMm = k(Math.max(0, D.SZ.y - D.SL.y));
+    m.expoPct = crown > 0 ? clamp((D.SI.y - D.SL.y) / crown, 0, 1) * 100 : null;
+  }
   const t = [0, 1, 2, 3, 4, 5, 6].map(i => D['T' + i].x).sort((a, b) => a - b), wd = t.slice(1).map((x, i) => x - t[i]); // 13,12,11,21,22,23
   let [z1, z2] = [D.Z1, D.Z2]; if (z1.x > z2.x) [z1, z2] = [z2, z1];
   let [i1, i2] = [D.I1, D.I2]; if (i1.x > i2.x) [i1, i2] = [i2, i1];
@@ -347,6 +354,7 @@ function measure(p, slot, s) {
   m.wh11 = wd[2] / Math.max(1, i1.y - z1.y) * 100; m.wh21 = wd[3] / Math.max(1, i2.y - z2.y) * 100;
   m.lcR = wd[1] / (wd[2] || 1) * 100; m.lcL = wd[4] / (wd[3] || 1) * 100; m.clR = wd[0] / (wd[1] || 1) * 100; m.clL = wd[5] / (wd[4] || 1) * 100;
   m.w11 = k(wd[2]); m.w21 = k(wd[3]);
+  m.crown11Mm = k(i1.y - z1.y);
   m.dW = k(wd[2] - wd[3]); m.dZ = k(z1.y - z2.y); m.dI = k(i1.y - i2.y); // dZ>0: margem do 21 mais apical; dI>0: 11 mais longo
   return m;
 }
@@ -421,8 +429,12 @@ function findings(s, info = S.c.info) {
         sev: Math.abs(d) / rule('restTol') };
     });
 
-  add('smile', 'Exposição no sorriso', 'margem', 'O sorriso médio expõe 75–100% da coroa do IC (Tjan et al. 1984); exposição gengival de 3 mm é avaliada como pouco atrativa (Kokich et al. 2006).',
+  add('smile', 'Exposição no sorriso', 'margem', 'O sorriso médio expõe 75–100% da coroa do IC (Tjan et al. 1984); exposição gengival de 3 mm é avaliada como pouco atrativa (Kokich et al. 2006). Se o zénite estiver coberto pelo lábio, não há gengiva visível e a margem cervical / transição fica escondida no sorriso máximo; a percentagem da coroa usa a altura do 11 medida na foto com afastadores.',
     'gengiva < 3 mm', get('sorA', 'smile'), (m, ap) => {
+      if (m.zHidden) {
+        const e = m.expoPct, cls = e == null ? '' : e >= 75 ? ' — sorriso médio' : ' — sorriso baixo';
+        return { measured: `margem cervical coberta pelo lábio${m.visMm != null ? `; ${ap}${fmt(m.visMm)} mm do 11 visíveis` : ''}${e != null ? ` (${fmt(e, 0)}% da coroa)` : m.visMm != null ? ' (marque a foto com afastadores para obter a % da coroa)' : ''}${cls}`, prop: '', sev: 0 };
+      }
       const g = m.gingMm, cls = g > 0 || (g == null && m.expoPct >= 100) ? 'sorriso alto' : m.expoPct >= 75 ? 'sorriso médio' : 'sorriso baixo';
       return { measured: (g > 0 ? `gengiva ${mmS(g, ap)}` : `${fmt(m.expoPct ?? 0, 0)}% da coroa do IC`) + ` — ${cls}`,
         prop: g != null && g >= rule('ging') ? `rever margem cervical / transição: ${mmS(g, ap)} de gengiva visível no sorriso máximo (limite ${fmt(rule('ging'), 0)} mm)` : '',
@@ -531,7 +543,7 @@ const AUTO_KEYS = new Set(['E', 'F', 'C1', 'C2', 'RL', 'SL', 'S1', 'S2']);
 function visibleKeys(p, slot) {
   const ks = [];
   if (slot.face) ks.push('E', 'F');
-  for (const g of slot.groups || []) { for (const k of GROUPS[g].auto) ks.push(k); for (const [k] of GROUPS[g].need) if (p.moved?.[k]) ks.push(k); }
+  for (const g of slot.groups || []) { for (const k of GROUPS[g].auto) ks.push(k); for (const [k] of GROUPS[g].need) if (p.moved?.[k] && !p.hid?.[k]) ks.push(k); }
   if (p.calOn) ks.push('S1', 'S2');
   return ks;
 }
@@ -549,7 +561,7 @@ function drawOverlay(ctx, p, slot, s, o) {
   if (show('pl', ['P1', 'P2'])) line(...ext(D.P1, D.P2, .6), GROUPS.pl.col);
   if (G.includes('cb')) for (const k of ['C1', 'C2', 'D1', 'D2']) if (o.handles ? has(k) : groupOk(p, 'cb')) vT(D[k], mw * .12, GROUPS.cb.col);
   if (G.includes('rest') && (o.handles || groupOk(p, 'rest'))) { hT(D.RL, mw * .18, GROUPS.rest.col); if (has('RI')) hT(D.RI, mw * .18, GROUPS.rest.col); }
-  if (G.includes('smile') && (o.handles || groupOk(p, 'smile'))) for (const k of ['SL', 'SZ', 'SI']) if (has(k)) hT(D[k], mw * .08, GROUPS.smile.col);
+  if (G.includes('smile') && (o.handles || groupOk(p, 'smile'))) for (const k of ['SL', 'SZ', 'SI']) if (has(k) && !p.hid?.[k]) hT(D[k], mw * .08, GROUPS.smile.col);
   if (G.includes('teeth')) {
     const ok = groupOk(p, 'teeth');
     if (o.handles || ok) {
@@ -1072,15 +1084,15 @@ function hitHandle(q, type) {
 const dispOf = k => { const { p, slot } = curP(); return slot.face ? toDisp(p.pts[k], p) : { ...p.pts[k] }; };
 function setDisp(k, d) { const { p, slot } = curP(); p.pts[k] = slot.face ? toOrig(d, p) : { x: d.x, y: d.y }; }
 const undoKey = () => `${sess().id}|${ED.slot}`;
-function pushUndo(k) { const { p } = curP(), st = ED.undo.get(undoKey()) || []; st.push({ k, pt: p.pts[k] ? { ...p.pts[k] } : null, moved: !!p.moved?.[k] }); if (st.length > 200) st.shift(); ED.undo.set(undoKey(), st); }
+function pushUndo(k) { const { p } = curP(), st = ED.undo.get(undoKey()) || []; st.push({ k, pt: p.pts[k] ? { ...p.pts[k] } : null, moved: !!p.moved?.[k], hid: !!p.hid?.[k] }); if (st.length > 200) st.shift(); ED.undo.set(undoKey(), st); }
 function undo() {
   const st = ED.undo.get(undoKey()); if (!st?.length) { toast('Nada para anular'); return; }
-  const { p } = curP(), u = st.pop(); if (u.pt) p.pts[u.k] = u.pt; p.moved ||= {}; if (u.moved) p.moved[u.k] = true; else { delete p.moved[u.k]; if (NEED[u.k]) ED.active = u.k; }
+  const { p } = curP(), u = st.pop(); if (u.pt) p.pts[u.k] = u.pt; if (p.hid?.[u.k] && !u.hid) delete p.hid[u.k]; if (u.hid) p.hid = { ...p.hid, [u.k]: true }; p.moved ||= {}; if (u.moved) p.moved[u.k] = true; else { delete p.moved[u.k]; if (NEED[u.k]) ED.active = u.k; }
   commit();
 }
 function placeActive(d) {
   const { p, slot } = curP(), k = ED.active; if (!k) return;
-  pushUndo(k); setDisp(k, d); p.moved ||= {}; p.moved[k] = true;
+  pushUndo(k); setDisp(k, d); p.moved ||= {}; p.moved[k] = true; if (p.hid) delete p.hid[k];
   ED.active = nextUnplaced(p, slot, k); navigator.vibrate?.(8);
   commit();
 }
@@ -1144,7 +1156,7 @@ function renderGuide() {
     const n = NEED[ED.active], G = GROUPS[n.g];
     g.innerHTML = `<div class="gn">${String(ks.indexOf(ED.active) + 1).padStart(2, '0')}<small>/${String(ks.length).padStart(2, '0')}</small></div>${diagram(ED.active)}<div class="gt"><div class="gc"><span class="dot" style="background:${G.col}">${G.letter}</span>${G.t} · ponto ${ks.indexOf(ED.active) + 1} de ${ks.length}</div>
       <b>${esc(n.name)}</b><div class="small muted">${esc(n.ins)} ${coarse ? 'Deslize o dedo para afinar com a lupa e solte para colocar.' :'Clique para colocar; arraste um ponto para o ajustar; roda do rato para zoom.'}</div></div>
-      <div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button><button data-ed="skip">Saltar ›</button></div>`;
+      <div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button>${ED.active === 'SZ' ? '<button data-ed="hideZ">Zénite não visível</button>' : '<button data-ed="skip">Saltar ›</button>'}</div>`;
   } else {
     const nx = markSlots().find(o => o.id !== ED.slot && s.photos[o.id] && needKeys(o).some(k => !s.photos[o.id].moved?.[k]));
     g.innerHTML = `<div class="gt"><b>✓ Todos os pontos desta foto estão marcados</b><div class="small muted">Pode ajustar qualquer ponto arrastando-o${coarse ? '' : ' (Ctrl+Z anula)'}. Para voltar a colocar um ponto, escolha-o na lista.</div></div>
@@ -1156,7 +1168,7 @@ function renderSide() {
   const { s, p, slot } = curP(), sc = mmpxOf(p, slot, s), rows = findings(s).filter(r => r.src === ED.slot && !r.todo);
   const groupsHtml = slot.groups.map(g => { const G = GROUPS[g];
     return `<div class="gh"><span class="dot" style="background:${G.col}">${G.letter}</span>${G.t}</div><div class="plst">${G.need.map(([k, lbl]) =>
-      `<button class="pbtn ${p.moved?.[k] ? 'done' : ''} ${ED.active === k ? 'act' : ''}" data-key="${k}">${p.moved?.[k] ? '✓' : '○'} ${esc(lbl)}</button>`).join('')}</div>`; }).join('');
+      `<button class="pbtn ${p.moved?.[k] ? 'done' : ''} ${ED.active === k ? 'act' : ''}" data-key="${k}">${p.hid?.[k] ? '⌀' : p.moved?.[k] ? '✓' : '○'} ${esc(lbl)}${p.hid?.[k] ? ' (coberto)' : ''}</button>`).join('')}</div>`; }).join('');
   const ks = needKeys(slot), done = ks.filter(k => p.moved?.[k]).length;
   el.innerHTML = `<div class="card"><h2>Pontos <small>${done}/${ks.length} · toque num ponto para o (re)colocar</small></h2>${groupsHtml}</div>
     <div class="card"><h2>Medições desta foto</h2>${rows.length ? `<table class="mini">${rows.map(r => { const st = statusOf(r);
@@ -1185,6 +1197,12 @@ function editorAction(a) {
   else if (a === 'mouth') { ED.view = frame(mouthRect(p, slot)); draw(); }
   else if (a === 'undo') undo();
   else if (a === 'skip') { ED.active = nextUnplaced(p, slot, ED.active); renderGuide(); renderSide(); }
+  else if (a === 'hideZ') {
+    pushUndo('SZ'); p.hid = { ...p.hid, SZ: true }; p.moved ||= {}; p.moved.SZ = true;
+    if (p.pts.SL) p.pts.SZ = { ...p.pts.SL };
+    ED.active = nextUnplaced(p, slot, 'SZ'); commit();
+    toast('Zénite marcado como coberto pelo lábio. Confirme que o ponto do lábio superior (S) está na linha do lábio sobre o 11.');
+  }
   else if (a === 'sim') { ED.sim = !ED.sim; $('[data-ed=sim]')?.classList.toggle('on', ED.sim); draw(); }
   else if (a === 'lbl') { ED.labels = !ED.labels; $('[data-ed=lbl]')?.classList.toggle('on', ED.labels); draw(); }
   else if (a === 'redetect') {
