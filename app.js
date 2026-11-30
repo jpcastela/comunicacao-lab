@@ -69,7 +69,6 @@ const GROUPS = {
     ['CM', 'Cm', 'Columela', 'Toque no ponto mais anterior da columela, logo acima do subnasal.'],
     ['SN', 'Sn', 'Subnasal', 'Toque no ponto onde a columela encontra o lábio superior.'],
     ['LS', 'Ls', 'Lábio superior', 'Toque no ponto mais anterior do lábio superior.'],
-    ['LI', 'Li', 'Lábio inferior', 'Toque no ponto mais anterior do lábio inferior.'],
     ['PG', "Pog'", 'Pogónio mole', 'Toque no ponto mais anterior do mento.'],
     ['ME', "Me'", 'Mento mole', 'Toque no ponto mais inferior do contorno do mento.']] },
 };
@@ -292,6 +291,60 @@ function profilePlaceholder(p) {
   p.pts = { PN: P(.6, .45), CM: P(.57, .5), SN: P(.55, .52), LS: P(.57, .58), LI: P(.56, .64), PG: P(.55, .72), ME: P(.5, .78), S1: P(.45, .5), S2: P(.55, .5), ...movedPts(p), ...calPts(p) };
 }
 
+// Perfil sobre fundo escuro: lê o contorno anterior linha a linha e sugere os pontos de tecidos moles.
+function profileAuto(img, W, H) {
+  const w = 360, h = Math.round(H * w / W), c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data, I = (x, y) => (y * w + x) * 4;
+  const lum = i => d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114;
+  const skin = i => { const r = d[i], g = d[i + 1], b = d[i + 2]; return r > 95 && g > 40 && b > 20 && r > g && r > b && r - g > 15 && r - b > 20; };
+  let sx = 0, sn = 0, fx = 0, fn = 0;
+  for (let y = Math.round(h * .25); y < h * .6; y++) for (let x = 0; x < w; x++) { const i = I(x, y); if (lum(i) < 45) continue; fx += x; fn++; if (skin(i)) { sx += x; sn++; } }
+  if (sn < 50 || fn < 50) return null;
+  const dir = sx / sn > fx / fn ? 1 : -1, X = t => dir > 0 ? w - 1 - t : t;   // t = distância ao bordo do lado da face
+  // limiar adaptado ao fundo desta foto (bigode/barba escuros ficam acima do preto do fundo)
+  const bgs = []; for (let y = Math.round(h * .2); y < h * .8; y += 2) for (let t = 0; t < 8; t++) bgs.push(lum(I(X(t), y)));
+  bgs.sort((p, q) => p - q); const thr = clamp(bgs[bgs.length >> 1] + 10, 28, 60);
+  const f = new Array(h).fill(null), sk = new Array(h).fill(false);
+  for (let y = 0; y < h; y++) for (let t = 0; t < w - 4; t++) {
+    let ok = true; for (let q = 0; q < 3; q++) if (lum(I(X(t + q), y)) < thr) { ok = false; break; }
+    if (!ok) continue;
+    let s = 0; for (let q = 1; q <= 6; q++) if (skin(I(X(t + q), y))) s++;
+    f[y] = w - t; sk[y] = s >= 3; break;
+  }
+  const g = f.map((v, y) => { if (v == null) return null; const a = []; for (let k = -2; k <= 2; k++) if (f[y + k] != null) a.push(f[y + k]); a.sort((p, q) => p - q); return a[a.length >> 1]; });
+  const arg = (y0, y1, best) => { let b = null; for (let y = Math.max(0, Math.round(y0)); y <= Math.min(h - 1, Math.round(y1)); y++) if (g[y] != null && (b == null || best(g[y], g[b]))) b = y; return b; };
+  const yPN = (() => { let b = null; for (let y = Math.round(h * .15); y < h * .75; y++) if (g[y] != null && sk[y] && (b == null || g[y] > g[b])) b = y; return b; })();
+  if (yPN == null) return null;
+  const yA = arg(yPN + 1, yPN + h * .12, (a, b) => a < b);             // ponto mais recuado do lábio superior (A mole)
+  if (yA == null || g[yPN] - g[yA] < w * .015) return null;
+  // subnasal = canto entre columela (quase horizontal) e lábio: ponto do contorno mais afastado da corda Prn→A
+  const ax = w - g[yPN], ay = yPN, bx = w - g[yA], by = yA, cl = Math.hypot(bx - ax, by - ay) || 1;
+  let ySN = yA, best = -1;
+  for (let y = yPN + 1; y < yA; y++) { if (g[y] == null) continue; const dd = ((bx - ax) * (y - ay) - (by - ay) * ((w - g[y]) - ax)) / cl; const v = -dd; if (v > best) { best = v; ySN = y; } }
+  let yDrop = null;
+  for (let y = ySN + Math.round(h * .1); y < Math.min(h - 5, ySN + h * .45); y++) {
+    let all = true; for (let k = 0; k < 5; k++) if (g[y + k] == null || g[y + k] > g[ySN] - w * .08) { all = false; break; }
+    if (all) { yDrop = y; break; }
+  }
+  if (yDrop == null) return null;
+  const L = yDrop - ySN, yLS = arg(ySN + L * .08, ySN + L * .38, (a, b) => a > b), yLI = arg(ySN + L * .38, ySN + L * .62, (a, b) => a > b), yPG = arg(ySN + L * .62, yDrop - 1, (a, b) => a > b);
+  if ([yLS, yLI, yPG].some(v => v == null)) return null;
+  let yCM = ySN; const cmV = g[ySN] + .5 * (g[yPN] - g[ySN]);
+  for (let y = ySN; y > yPN; y--) if (g[y] != null && g[y] >= cmV) { yCM = y; break; }
+  const ME = { x: X(w - g[yDrop - 3]), y: yDrop - 1 };
+  const P = (y, x = X(w - g[y])) => ({ x: x * W / w, y: y * H / h });
+  return { PN: P(yPN), CM: P(yCM), SN: P(ySN), LS: P(yLS), LI: P(yLI), PG: P(yPG), ME: P(ME.y, ME.x) };
+}
+function suggestProfile(p, img, force = false) {
+  if (!img || (p.sugTried && !force)) return false;
+  p.sugTried = true;
+  const r = profileAuto(img, p.W, p.H); if (!r) return false;
+  p.moved ||= {};
+  for (const [k, v] of Object.entries(r)) if (force || !p.moved[k]) { p.pts[k] = v; if (force) delete p.moved[k]; }
+  p.sug = true; return true;
+}
+
 // ================= escala =================
 const ownCal = p => p?.calOn && p.calMm > 0 && p.pts?.S1 ? p.calMm / Math.max(1, dist(p.pts.S1, p.pts.S2)) : null;
 function scaleRef(s) {
@@ -324,7 +377,7 @@ function measure(p, slot, s) {
     m.nl = ang(D.SN, D.CM, D.LS);
     const fwd = Math.sign(D.PN.x - D.SN.x) || 1, dx = D.PG.x - D.PN.x, dy = D.PG.y - D.PN.y, len = Math.hypot(dx, dy) || 1, sg = Math.sign(fwd * dy) || 1;
     const e = X => ((X.x - D.PN.x) * dy - (X.y - D.PN.y) * dx) / len * sg; // >0 à frente da linha E
-    m.ls = k(e(D.LS)); m.li = k(e(D.LI)); m.fwd = fwd;
+    m.ls = k(e(D.LS)); m.li = p.moved?.LI && D.LI ? k(e(D.LI)) : null; m.fwd = fwd;
     return m;
   }
   m.lmPx = (D.M1.x + D.M2.x) / 2 - D.F.x;                 // >0: desviada para o lado esquerdo do paciente (2Q)
@@ -472,7 +525,7 @@ function findings(s, info = S.c.info) {
 
   add('prof', 'Suporte labial (perfil)', 'suporte',
     'Ângulo nasolabial: referência 102° (Legan & Burstone 1980), intervalo clínico habitual 90–110°. Linha E de Ricketts: lábio superior ≈ 4 mm e inferior ≈ 2 mm atrás da linha (adulto caucasiano). Sem calibração, a escala é transferida da foto 1 (valores em mm aproximados).',
-    'nasolabial 90–110°; linha E −4 / −2 mm', get('pRep', 'prof'), (m, ap) => {
+    'nasolabial 90–110°; lábio sup. −4 mm da linha E', get('pRep', 'prof'), (m, ap) => {
       const lo = rule('nlMin'), hi = rule('nlMax'), t = rule('eTol'), why = []; let up = 0;
       if (m.nl > hi) { up++; why.push(`nasolabial ${fmt(m.nl, 0)}°`); } else if (m.nl < lo) { up--; why.push(`nasolabial ${fmt(m.nl, 0)}°`); }
       if (m.ls != null) {
@@ -480,7 +533,7 @@ function findings(s, info = S.c.info) {
         else if (m.ls > -4 + t) { up--; why.push(`lábio superior ${m.ls >= 0 ? `${mmS(m.ls, ap)} à frente da` : `só ${mmS(m.ls, ap)} atrás da`} linha E`); }
       }
       const eStr = v => v == null ? 'sem escala' : `${ap}${v < 0 ? '−' : '+'}${fmt(Math.abs(v))} mm`;
-      return { measured: `nasolabial ${fmt(m.nl, 0)}°; linha E: lábio sup. ${eStr(m.ls)}, inf. ${eStr(m.li)}`,
+      return { measured: `nasolabial ${fmt(m.nl, 0)}°; lábio sup. ${eStr(m.ls)} da linha E${m.li != null ? ` (inf. ${eStr(m.li)})` : ''}`,
         prop: up > 0 ? `aumentar suporte do lábio superior: vestibularizar anteriores e/ou aumentar flange vestibular (${why.join('; ')})`
           : up < 0 ? `reduzir suporte do lábio superior: palatinizar anteriores e/ou reduzir flange vestibular (${why.join('; ')})` : why.length ? `avaliar suporte labial (indicadores divergentes: ${why.join('; ')})` : '',
         sev: Math.max(rangeSev(m.nl, lo, hi), m.ls == null ? 0 : Math.abs(m.ls + 4) / t) };
@@ -543,13 +596,13 @@ const AUTO_KEYS = new Set(['E', 'F', 'C1', 'C2', 'RL', 'SL', 'S1', 'S2']);
 function visibleKeys(p, slot) {
   const ks = [];
   if (slot.face) ks.push('E', 'F');
-  for (const g of slot.groups || []) { for (const k of GROUPS[g].auto) ks.push(k); for (const [k] of GROUPS[g].need) if (p.moved?.[k] && !p.hid?.[k]) ks.push(k); }
+  for (const g of slot.groups || []) { for (const k of GROUPS[g].auto) ks.push(k); for (const [k] of GROUPS[g].need) if ((p.moved?.[k] || (p.sug && g === 'prof')) && !p.hid?.[k]) ks.push(k); }
   if (p.calOn) ks.push('S1', 'S2');
   return ks;
 }
 function drawOverlay(ctx, p, slot, s, o) {
   const D = dispPts(p, slot), lw = o.lw, W = p.W, H = p.H, G = slot.groups || [];
-  const has = k => AUTO_KEYS.has(k) || p.moved?.[k];
+  const has = k => AUTO_KEYS.has(k) || p.moved?.[k] || (p.sug && NEED[k]?.g === 'prof');
   const show = (g, keys) => G.includes(g) && (o.handles ? keys.every(has) : groupOk(p, g));
   const line = (a, b, col, w = lw, dash) => { ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = w; if (dash) ctx.setLineDash(dash.map(d => d * w)); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore(); };
   const ext = (a, b, k) => [{ x: a.x - (b.x - a.x) * k, y: a.y - (b.y - a.y) * k }, { x: b.x + (b.x - a.x) * k, y: b.y + (b.y - a.y) * k }];
@@ -1008,7 +1061,10 @@ function renderMarcar() {
     <div class="next"><button data-go="fotos">‹ Fotos</button><button class="primary" data-go="proposta">Ver proposta ›</button></div>`;
   renderPlist();
   if (!ED.slot) { $('#side').innerHTML = ''; return; }
-  const p = s.photos[ED.slot]; if (!ED.active || p.moved?.[ED.active]) ED.active = nextUnplaced(p, slotOf(ED.slot), null);
+  const p = s.photos[ED.slot], sl0 = slotOf(ED.slot);
+  if (sl0.profile && !groupOk(p, 'prof') && suggestProfile(p, imgOf(s, ED.slot))) save();
+  if (sl0.profile && p.sug && !groupOk(p, 'prof')) ED.active = null;
+  else if (!ED.active || p.moved?.[ED.active]) ED.active = nextUnplaced(p, sl0, null);
   setupCanvas(); renderGuide(); renderSide();
 }
 function renderPlist() {
@@ -1152,6 +1208,12 @@ function renderGuide() {
   const g = $('#guide'); if (!g) return;
   const { s, p, slot } = curP(), ks = needKeys(slot), st = ED.undo.get(undoKey());
   $('#scalechip').textContent = (() => { const sc = mmpxOf(p, slot, s); return sc ? `Escala ${sc.cal ? 'calibrada' : 'estimada ≈'}` : 'Sem escala'; })();
+  if (slot.profile && p.sug && !ED.active && !groupOk(p, 'prof')) {
+    g.innerHTML = `${profileSvg('SN')}<div class="gt"><div class="gc"><span class="dot" style="background:${GROUPS.prof.col}">F</span>Perfil · pontos sugeridos</div>
+      <b>Verifique os pontos e confirme</b><div class="small muted">A app colocou os pontos pelo contorno do perfil. Arraste algum que não esteja certo e toque em «Confirmar pontos».</div></div>
+      <div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button><button class="primary" data-ed="profOk">Confirmar pontos</button></div>`;
+    return;
+  }
   if (ED.active) {
     const n = NEED[ED.active], G = GROUPS[n.g];
     g.innerHTML = `<div class="gn">${String(ks.indexOf(ED.active) + 1).padStart(2, '0')}<small>/${String(ks.length).padStart(2, '0')}</small></div>${diagram(ED.active)}<div class="gt"><div class="gc"><span class="dot" style="background:${G.col}">${G.letter}</span>${G.t} · ponto ${ks.indexOf(ED.active) + 1} de ${ks.length}</div>
@@ -1175,6 +1237,7 @@ function renderSide() {
       return `<tr><td style="width:26px"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span></td><td><b>${esc(r.crit)}</b><br><span class="muted">${esc(r.measured)}</span>${r.prop ? `<br><span style="color:var(--accent-t)">${esc(cap(r.prop))}</span>` : ''}</td></tr>`; }).join('')}</table>`
       : '<p class="small muted" style="margin:0">Aparecem quando os pontos de um grupo estiverem todos colocados.</p>'}</div>
     <div class="card"><h2>Ajustes</h2>
+      ${slot.profile ? '<button data-ed="profAuto" style="margin:0 0 12px">Sugerir pontos automaticamente</button>' : ''}
       ${slot.face ? `<label class="fld"><span>Nivelamento pela bipupilar: ${fmt((p.rot || 0) * 180 / Math.PI)}°${p.det === 'ok' ? ' (automático)' : ''}</span><input type="range" min="-15" max="15" step="0.1" value="${((p.rot || 0) * 180 / Math.PI).toFixed(1)}" data-rot></label>
         <button data-ed="redetect" style="margin:6px 0 12px">Repor deteção automática</button>` : ''}
       <div class="small"><b>Escala:</b> ${sc ? esc(cap(sc.how)) + (sc.cal ? '' : ' — valores em mm aproximados') : 'sem escala nesta foto'}</div>
@@ -1197,6 +1260,11 @@ function editorAction(a) {
   else if (a === 'mouth') { ED.view = frame(mouthRect(p, slot)); draw(); }
   else if (a === 'undo') undo();
   else if (a === 'skip') { ED.active = nextUnplaced(p, slot, ED.active); renderGuide(); renderSide(); }
+  else if (a === 'profOk') { p.moved ||= {}; for (const [k] of GROUPS.prof.need) p.moved[k] = true; ED.active = null; commit(); toast('Pontos do perfil confirmados', 'ok'); }
+  else if (a === 'profAuto') {
+    if (suggestProfile(p, imgOf(sess(), ED.slot), true)) { ED.active = null; commit(); toast('Pontos sugeridos de novo pelo contorno — verifique e confirme'); }
+    else toast('Não foi possível ler o contorno do perfil nesta foto — marque os pontos à mão', 'bad');
+  }
   else if (a === 'hideZ') {
     pushUndo('SZ'); p.hid = { ...p.hid, SZ: true }; p.moved ||= {}; p.moved.SZ = true;
     if (p.pts.SL) p.pts.SZ = { ...p.pts.SL };
@@ -1621,4 +1689,4 @@ function route() {
   route();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
