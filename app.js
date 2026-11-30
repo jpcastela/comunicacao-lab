@@ -653,12 +653,12 @@ function teethSvg(hl) {
   const q = P[hl] || [120, 30];
   return `<svg viewBox="0 0 240 64" aria-hidden="true"><path d="M8 18 Q120 2 232 18 L232 26 Q120 14 8 26Z" fill="#c96f7d" opacity=".55"/>
     ${T.map(t => `<rect x="${t.x0 + .6}" y="${t.top}" width="${t.x1 - t.x0 - 1.2}" height="${t.bot - t.top}" rx="3" fill="#efe9dc" stroke="#9a948a" stroke-width=".7"/>`).join('')}
-    <circle cx="${q[0]}" cy="${q[1]}" r="7" fill="none" stroke="#ff6a3d" stroke-width="2"/><circle cx="${q[0]}" cy="${q[1]}" r="2.6" fill="#ff6a3d"/></svg>`;
+    <circle cx="${q[0]}" cy="${q[1]}" r="7" fill="none" stroke="#ff4f12" stroke-width="2"/><circle cx="${q[0]}" cy="${q[1]}" r="2.6" fill="#ff4f12"/></svg>`;
 }
 function profileSvg(hl) {
   const P = { PN: [92, 50], CM: [84, 60], SN: [78, 64], LS: [83, 78], LI: [81, 93], PG: [80, 117], ME: [69, 130] }, q = P[hl] || [80, 80];
-  return `<svg viewBox="0 0 120 140" aria-hidden="true" style="width:72px"><path d="M58 0 C64 12 66 26 70 36 L92 50 L84 60 L78 64 C80 68 84 73 83 78 C82 82 76 84 76 86 C78 88 82 90 81 93 C80 98 74 100 72 103 C76 108 81 112 80 117 C79 124 75 129 69 130 C60 132 52 134 44 140" fill="none" stroke="#ccc" stroke-width="2.2"/>
-    <circle cx="${q[0]}" cy="${q[1]}" r="7" fill="none" stroke="#ff6a3d" stroke-width="2"/><circle cx="${q[0]}" cy="${q[1]}" r="2.6" fill="#ff6a3d"/></svg>`;
+  return `<svg viewBox="0 0 120 140" aria-hidden="true" style="width:72px"><path d="M58 0 C64 12 66 26 70 36 L92 50 L84 60 L78 64 C80 68 84 73 83 78 C82 82 76 84 76 86 C78 88 82 90 81 93 C80 98 74 100 72 103 C76 108 81 112 80 117 C79 124 75 129 69 130 C60 132 52 134 44 140" fill="none" stroke="#555" stroke-width="2.2"/>
+    <circle cx="${q[0]}" cy="${q[1]}" r="7" fill="none" stroke="#ff4f12" stroke-width="2"/><circle cx="${q[0]}" cy="${q[1]}" r="2.6" fill="#ff4f12"/></svg>`;
 }
 const diagram = k => NEED[k]?.g === 'prof' ? profileSvg(k) : teethSvg(k);
 
@@ -675,7 +675,7 @@ function stepStatus(id) {
 function renderSteps() {
   if (!S.c) return;
   $('#steps').innerHTML = STEPS.map(([id, l], i) => { const st = stepStatus(id);
-    return `<button data-go="${id}" class="${S.step === id ? 'on' : ''} ${st === '✓' ? 'done' : ''}"><span class="n">${i + 1}</span><span>${l}</span>${st && st !== '✓' ? `<span class="ss">${st}</span>` : ''}</button>`; }).join('');
+    return `<button data-go="${id}" class="${S.step === id ? 'on' : ''} ${st === '✓' ? 'done' : ''}"><span class="n">${String(i + 1).padStart(2, '0')}</span><span>${l}</span>${st && st !== '✓' ? `<span class="ss">${st}</span>` : ''}</button>`; }).join('');
 }
 function renderHeader() {
   const home = !S.c;
@@ -701,9 +701,10 @@ async function showHome(hist = 'replace') {
   if (hist === 'replace') try { history.replaceState(null, '', location.pathname + location.search); } catch { /* moldura sem histórico */ }
   $('#home').hidden = false; $('#casePage').hidden = true; renderHeader();
   const cases = (await DB.all('cases').catch(() => [])).sort((a, b) => b.updated - a.updated), list = $('#caseList');
+  { const cc = $('#caseCount'); if (cc) cc.textContent = cases.length ? '(' + String(cases.length).padStart(2, '0') + ')' : ''; }
   if (!cases.length) { list.innerHTML = `<div class="empty-state" style="grid-column:1/-1">Ainda não há casos.<br><br><button class="primary" data-act="new">+ Criar o primeiro caso</button></div>`; return; }
-  list.innerHTML = cases.map(c => { const s = c.sessions[c.sessions.length - 1], n = Object.keys(s.photos).length;
-    return `<div class="ccard" data-open="${c.id}"><div class="ph" data-thumb="${c.id}">${n ? '' : 'sem fotos'}</div><div class="bd"><div><b>${esc(c.info.paciente || c.info.codigo || 'Sem nome')}</b>
+  list.innerHTML = cases.map((c, ci) => { const s = c.sessions[c.sessions.length - 1], n = Object.keys(s.photos).length;
+    return `<div class="ccard" data-open="${c.id}"><div class="ph" data-thumb="${c.id}">${n ? '' : 'sem fotos'}</div><span class="cn">${String(ci + 1).padStart(2, '0')}</span><div class="bd"><div><b>${esc(c.info.paciente || c.info.codigo || 'Sem nome')}</b>
       <span class="small muted">${esc(c.info.tratamento || '—')} · ${c.sessions.length} prova${c.sessions.length > 1 ? 's' : ''}<br>${n}/${SLOTS.length} fotos ·${fmtDate(c.updated)}</span></div>
       <button class="more" data-cmenu="${c.id}" aria-label="Mais ações">⋯</button></div></div>`; }).join('');
   for (const c of cases) { const s = c.sessions[c.sessions.length - 1], slot = SLOTS.find(o => s.photos[o.id]); if (!slot) continue;
