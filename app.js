@@ -657,7 +657,7 @@ function teethSvg(hl) {
 }
 function profileSvg(hl) {
   const P = { PN: [92, 50], CM: [84, 60], SN: [78, 64], LS: [83, 78], LI: [81, 93], PG: [80, 117], ME: [69, 130] }, q = P[hl] || [80, 80];
-  return `<svg viewBox="0 0 120 140" aria-hidden="true" style="width:72px"><path d="M58 0 C64 12 66 26 70 36 L92 50 L84 60 L78 64 C80 68 84 73 83 78 C82 82 76 84 76 86 C78 88 82 90 81 93 C80 98 74 100 72 103 C76 108 81 112 80 117 C79 124 75 129 69 130 C60 132 52 134 44 140" fill="none" stroke="#555" stroke-width="2.2"/>
+  return `<svg viewBox="0 0 120 140" aria-hidden="true" style="width:72px"><path d="M58 0 C64 12 66 26 70 36 L92 50 L84 60 L78 64 C80 68 84 73 83 78 C82 82 76 84 76 86 C78 88 82 90 81 93 C80 98 74 100 72 103 C76 108 81 112 80 117 C79 124 75 129 69 130 C60 132 52 134 44 140" fill="none" stroke="#a3a3ab" stroke-width="2.2"/>
     <circle cx="${q[0]}" cy="${q[1]}" r="7" fill="none" stroke="#ff4f12" stroke-width="2"/><circle cx="${q[0]}" cy="${q[1]}" r="2.6" fill="#ff4f12"/></svg>`;
 }
 const diagram = k => NEED[k]?.g === 'prof' ? profileSvg(k) : teethSvg(k);
@@ -675,7 +675,7 @@ function stepStatus(id) {
 function renderSteps() {
   if (!S.c) return;
   $('#steps').innerHTML = STEPS.map(([id, l], i) => { const st = stepStatus(id);
-    return `<button data-go="${id}" class="${S.step === id ? 'on' : ''} ${st === '✓' ? 'done' : ''}"><span class="n">${String(i + 1).padStart(2, '0')}</span><span>${l}</span>${st && st !== '✓' ? `<span class="ss">${st}</span>` : ''}</button>`; }).join('');
+    return `<button data-go="${id}" class="${S.step === id ? 'on' : ''} ${st === '✓' ? 'done' : ''}"><span class="n">${st === '✓' && S.step !== id ? '✓' : i + 1}</span><span>${l}</span>${st && st !== '✓' ? `<span class="ss">${st}</span>` : ''}</button>`; }).join('');
 }
 function renderHeader() {
   const home = !S.c;
@@ -696,19 +696,43 @@ function go(step, hist = 'replace') {
   ({ caso: renderCaso, fotos: renderFotos, marcar: renderMarcar, proposta: renderProposta, exportar: renderExportar, comparar: renderComparar })[step]();
   window.scrollTo(0, 0);
 }
+const STEP_L = Object.fromEntries(STEPS);
+function caseProg(c) {
+  const s = c.sessions[c.si] || c.sessions[c.sessions.length - 1], ph = SLOTS.filter(o => s.photos[o.id]).length; let tot = 0, done = 0;
+  for (const o of markSlots()) { const p = s.photos[o.id]; if (!p) continue; const ks = needKeys(o); tot += ks.length; done += ks.filter(k => p.moved?.[k]).length; }
+  const next = !(c.info.paciente || c.info.codigo) ? 'caso' : !ph ? 'fotos' : done < tot ? 'marcar' : 'proposta';
+  return { ph, pts: tot ? done / tot : 0, next };
+}
+function ring2(a, b) {
+  const arc = (r, f, col, w) => { const C = 2 * Math.PI * r; return `<circle cx="50" cy="50" r="${r}" fill="none" stroke="#2c2c32" stroke-width="${w}"/>` + (f > 0 ? `<circle cx="50" cy="50" r="${r}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${(C * Math.min(f, 1)).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 50 50)"/>` : ''); };
+  return `<svg class="ring" viewBox="0 0 100 100" aria-hidden="true">${arc(42, a, '#ff4f12', 10)}${arc(27, b, '#ffffff', 8)}</svg>`;
+}
+function donut(parts) {
+  const C = 2 * Math.PI * 40, tot = parts.reduce((t, [n]) => t + n, 0) || 1, nz = parts.filter(([n]) => n), g = nz.length > 1 ? 2 : 0; let off = 0;
+  return `<svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="40" fill="none" stroke="#2c2c32" stroke-width="12"/>${nz.map(([n, col]) => { const L = C * n / tot;
+    const s = `<circle cx="50" cy="50" r="40" fill="none" stroke="${col}" stroke-width="12" stroke-dasharray="${Math.max(L - g, 0).toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-off).toFixed(1)}" transform="rotate(-90 50 50)"/>`; off += L; return s; }).join('')}</svg>`;
+}
 async function showHome(hist = 'replace') {
   S.c = null; S.imgs.clear(); ro?.disconnect();
   if (hist === 'replace') try { history.replaceState(null, '', location.pathname + location.search); } catch { /* moldura sem histórico */ }
   $('#home').hidden = false; $('#casePage').hidden = true; renderHeader();
   const cases = (await DB.all('cases').catch(() => [])).sort((a, b) => b.updated - a.updated), list = $('#caseList');
-  { const cc = $('#caseCount'); if (cc) cc.textContent = cases.length ? '(' + String(cases.length).padStart(2, '0') + ')' : ''; }
-  if (!cases.length) { list.innerHTML = `<div class="empty-state" style="grid-column:1/-1">Ainda não há casos.<br><br><button class="primary" data-act="new">+ Criar o primeiro caso</button></div>`; return; }
-  list.innerHTML = cases.map((c, ci) => { const s = c.sessions[c.sessions.length - 1], n = Object.keys(s.photos).length;
-    return `<div class="ccard" data-open="${c.id}"><div class="ph" data-thumb="${c.id}">${n ? '' : 'sem fotos'}</div><span class="cn">${String(ci + 1).padStart(2, '0')}</span><div class="bd"><div><b>${esc(c.info.paciente || c.info.codigo || 'Sem nome')}</b>
-      <span class="small muted">${esc(c.info.tratamento || '—')} · ${c.sessions.length} prova${c.sessions.length > 1 ? 's' : ''}<br>${n}/${SLOTS.length} fotos ·${fmtDate(c.updated)}</span></div>
-      <button class="more" data-cmenu="${c.id}" aria-label="Mais ações">⋯</button></div></div>`; }).join('');
+  { const cc = $('#caseCount'); if (cc) cc.textContent = cases.length ? String(cases.length) : ''; }
+  const hero = $('#hero'), q = $('#caseSearch');
+  q.hidden = cases.length < 5; q.value = '';
+  if (!cases.length) { hero.innerHTML = ''; list.innerHTML = `<div class="empty-state">Comece por criar um caso: dados do paciente, fotos do protocolo, marcação e proposta para o técnico.<br><br><button class="primary" data-act="new">+ Criar o primeiro caso</button></div>`; return; }
+  const nm = c => c.info.paciente || c.info.codigo || 'Sem nome', ini = c => nm(c).split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  const c0 = cases[0], P = caseProg(c0);
+  hero.innerHTML = `<div class="hero"><div class="hl"><div class="row"><div class="av" data-thumb="${c0.id}">${P.ph ? '' : esc(ini(c0))}</div><div style="min-width:0"><span class="small muted">Último caso · ${fmtDate(c0.updated)}</span><b>${esc(nm(c0))}</b></div></div>
+    <div class="hstats"><div><span class="big">${P.ph}<small>/${SLOTS.length}</small></span><span class="small muted"><i class="lg o"></i>fotos</span></div><div><span class="big">${Math.round(P.pts * 100)}<small>%</small></span><span class="small muted"><i class="lg w"></i>pontos marcados</span></div></div>
+    <button class="primary" data-open="${c0.id}" data-to="${P.next}">Continuar · ${STEP_L[P.next]} →</button></div>${ring2(P.ph / SLOTS.length, P.pts)}</div>`;
+  list.innerHTML = cases.map(c => { const s = c.sessions[c.si] || c.sessions[c.sessions.length - 1], R = caseProg(c);
+    return `<div class="crow" data-open="${c.id}" data-to="${R.next}"><div class="av" data-thumb="${c.id}">${R.ph ? '' : esc(ini(c))}</div><div class="ci"><b>${esc(nm(c))}</b>
+      <span class="small muted">${esc(c.info.tratamento || 'Sem tratamento')} · ${esc(s.name)} · ${R.ph}/${SLOTS.length} fotos</span></div>
+      <span class="cnext">${STEP_L[R.next]}</span><button class="more" data-cmenu="${c.id}" aria-label="Mais ações">⋯</button></div>`; }).join('');
+  q.oninput = () => { const v = q.value.trim().toLowerCase(); for (const r of $$('.crow', list)) r.hidden = !!v && !r.textContent.toLowerCase().includes(v); };
   for (const c of cases) { const s = c.sessions[c.sessions.length - 1], slot = SLOTS.find(o => s.photos[o.id]); if (!slot) continue;
-    DB.get('blobs', bk(s.id, slot.id, c.id)).then(b => { const el = $(`[data-thumb="${c.id}"]`); if (b && el) el.style.backgroundImage = `url(${URL.createObjectURL(b)})`; }).catch(() => {}); }
+    DB.get('blobs', bk(s.id, slot.id, c.id)).then(b => { if (!b) return; const u = URL.createObjectURL(b); for (const el of $$(`[data-thumb="${c.id}"]`)) { el.style.backgroundImage = `url(${u})`; el.textContent = ''; } }).catch(() => {}); }
 }
 async function openCase(id, step = 'caso', hist = 'push') {
   const c = await DB.get('cases', id).catch(() => null);
@@ -1118,7 +1142,7 @@ function renderGuide() {
   $('#scalechip').textContent = (() => { const sc = mmpxOf(p, slot, s); return sc ? `Escala ${sc.cal ? 'calibrada' : 'estimada ≈'}` : 'Sem escala'; })();
   if (ED.active) {
     const n = NEED[ED.active], G = GROUPS[n.g];
-    g.innerHTML = `${diagram(ED.active)}<div class="gt"><div class="gc"><span class="dot" style="background:${G.col}">${G.letter}</span>${G.t} · ponto ${ks.indexOf(ED.active) + 1} de ${ks.length}</div>
+    g.innerHTML = `<div class="gn">${String(ks.indexOf(ED.active) + 1).padStart(2, '0')}<small>/${String(ks.length).padStart(2, '0')}</small></div>${diagram(ED.active)}<div class="gt"><div class="gc"><span class="dot" style="background:${G.col}">${G.letter}</span>${G.t} · ponto ${ks.indexOf(ED.active) + 1} de ${ks.length}</div>
       <b>${esc(n.name)}</b><div class="small muted">${esc(n.ins)} ${coarse ? 'Deslize o dedo para afinar com a lupa e solte para colocar.' :'Clique para colocar; arraste um ponto para o ajustar; roda do rato para zoom.'}</div></div>
       <div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button><button data-ed="skip">Saltar ›</button></div>`;
   } else {
@@ -1191,17 +1215,24 @@ function renderProposta() {
   for (const inp of $$('[data-rule]', el)) inp.addEventListener('input', () => { S.settings.rules[inp.dataset.rule] = inp.value; saveSettings(); refreshProposta(); });
   renderConsForm(); refreshProposta();
 }
+let PF = 'all';
 function refreshProposta() {
   const s = sess(), rows = findings(s), cnt = { bad: 0, warn: 0, ok: 0, na: 0 };
   rows.forEach(r => cnt[statusOf(r)]++);
-  $('#sumchips').innerHTML = [['bad', 'a corrigir'], ['warn', 'no limite'], ['ok', 'dentro da referência'], ['na', 'por medir']].filter(([k]) => cnt[k])
-    .map(([k, l]) => `<span class="tag ${k === 'bad' ? 'warn' : k === 'ok' ? 'ok' : ''}"><span class="st ${k}" style="width:16px;height:16px;font-size:10px;margin-right:4px">${ICON[k]}</span>${cnt[k]} ${l}</span>`).join('');
-  $('#fcards').innerHTML = rows.map(r => {
+  const meas = rows.length - cnt.na, FL = [['all', 'Todos', rows.length], ['bad', 'A corrigir', cnt.bad], ['warn', 'No limite', cnt.warn], ['ok', 'Dentro', cnt.ok], ['na', 'Por medir', cnt.na]];
+  if (PF !== 'all' && !cnt[PF]) PF = 'all';
+  $('#sumchips').innerHTML = `<div class="psum"><div class="pl"><span class="small muted">Dentro da referência</span><span class="big">${cnt.ok}<small> / ${meas}</small></span>
+    <div class="small muted lgd">${cnt.bad ? `<span><i class="lg o"></i>${cnt.bad} a corrigir</span>` : ''}${cnt.warn ? `<span><i class="lg y"></i>${cnt.warn} no limite</span>` : ''}${cnt.na ? `<span><i class="lg n"></i>${cnt.na} por medir</span>` : ''}</div></div>
+    ${donut([[cnt.ok, '#8fe3a9'], [cnt.warn, '#f5c542'], [cnt.bad, '#ff4f12']])}</div>
+    <div class="pfil" role="group" aria-label="Filtrar critérios">${FL.filter(([k, , n]) => k === 'all' || n).map(([k, l, n]) => `<button class="pf ${PF === k ? 'on' : ''}" data-pf="${k}" aria-pressed="${PF === k}">${l}<span>${n}</span></button>`).join('')}</div>`;
+  const ORD = { bad: 0, warn: 1, na: 2, ok: 3 }, shown = rows.map((r, i) => [r, i]).filter(([r]) => PF === 'all' || statusOf(r) === PF).sort((x, y) => ORD[statusOf(x[0])] - ORD[statusOf(y[0])] || x[1] - y[1]).map(([r]) => r);
+  $('#fcards').innerHTML = shown.map(r => {
     const st = statusOf(r), d = decision(s, r);
     let body = '';
     if (r.todo) body = `<div class="ms warn-t">${esc(r.todo)}${r.go ? ` <button class="pbtn" data-mark="${r.go}">Marcar</button>` : ''}</div>`;
     else {
-      body = `<div class="ms"><span class="muted">Medido:</span> ${esc(r.measured)}</div>`;
+      const mv = /^(?:≈\s?)?[-+−]?\d+(?:[.,]\d+)?\s?(?:mm|%|°)/.exec(r.measured || '');
+      body = mv ? `<div class="ms"><span class="mv">${esc(mv[0])}</span><span class="muted">${esc(r.measured.slice(mv[0].length).replace(/^[\s;,:·]+/, ''))}</span></div>` : `<div class="ms"><span class="muted">Medido:</span> ${esc(r.measured)}</div>`;
       if (r.prop) body += `<div class="seg" data-dec="${r.key}">${[['accept', 'Aceitar'], ['edit', 'Editar'], ['ignore', 'Ignorar']].map(([v, l]) => `<button data-v="${v}" class="${d === v ? 'on' : ''}">${l}</button>`).join('')}</div>` +
         (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>`);
       else body += st === 'warn' ? '<div class="small warn-t">Perto do limite — Manter (avaliar clinicamente)</div>' : '<div class="small ok-t">Dentro da referência — Manter</div>';
@@ -1400,12 +1431,13 @@ async function renderComparar() {
 
 // ================= eventos globais =================
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-go],[data-act],[data-mark],[data-key],[data-ed],[data-ref],[data-phrase],[data-dec] button,[data-open],[data-cmenu],[data-sopen],[data-sdel],[data-reset]');
+  const t = e.target.closest('[data-go],[data-act],[data-mark],[data-key],[data-ed],[data-ref],[data-phrase],[data-dec] button,[data-open],[data-cmenu],[data-sopen],[data-sdel],[data-reset],[data-pf]');
   if (!t) return;
   const d = t.dataset;
   if (d.cmenu) { e.stopPropagation(); return caseMenu(d.cmenu); }
   if (d.go) return go(d.go);
-  if (d.open) return openCase(d.open, 'caso');
+  if (d.open) return openCase(d.open, d.to || 'caso');
+  if (d.pf) { PF = d.pf; return refreshProposta(); }
   if (d.mark) return openMark(d.mark);
   if (d.ed) return editorAction(d.ed);
   if (d.key) { ED.active = d.key; renderGuide(); renderSide(); toast(`Toque na foto para colocar: ${NEED[d.key].name}`); return; }
