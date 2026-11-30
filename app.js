@@ -83,7 +83,7 @@ const TARGET = '#b6f36a';
 const PHOTO_BG = '#777777'; // cinzento neutro 18%: à volta das fotos na app (o PowerPoint mantém o fundo preto do template)
 
 const INFO_FIELDS = [['paciente', 'Paciente'], ['codigo', 'Código do paciente', 'usado ao anonimizar'], ['pedido', 'Pedido'], ['tratamento', 'Tratamento'], ['arcada', 'Arcada'], ['material', 'Material'], ['ndentes', 'Número de Dentes']];
-const CONS = [['cor', 'Cor', ''], ['forma', 'Forma Dentes', 'Manter'], ['largura', 'Largura Dentes', 'Manter'], ['bordo', 'Posição Bordo Incisal IC', 'Manter'], ['margem', 'Posição Margem Cervical IC', 'Manter'], ['dvo', 'DVO', 'Manter'], ['linhaMedia', 'Linha média', ''], ['corredor', 'Corredor Bucal', ''], ['plano', 'Plano Oclusal', ''], ['suporte', 'Suporte Labial', ''], ['notas', 'Notas', '']];
+const CONS = [['cor', 'Cor', ''], ['forma', 'Forma dos dentes', 'Manter'], ['largura', 'Largura dos dentes', 'Manter'], ['bordo', 'Bordo incisal (IC)', 'Manter'], ['margem', 'Margem cervical (IC)', 'Manter'], ['dvo', 'DVO', 'Manter'], ['linhaMedia', 'Linha média', ''], ['corredor', 'Corredor bucal', ''], ['plano', 'Plano oclusal', ''], ['suporte', 'Suporte labial', ''], ['notas', 'Notas', '']];
 const VITA = ['BL1', 'BL2', 'BL3', 'BL4', 'A1', 'A2', 'A3', 'A3.5', 'A4', 'B1', 'B2', 'B3', 'B4', 'C1', 'C2', 'C3', 'C4', 'D2', 'D3', 'D4'];
 const ESQUEMAS = ['Proteção mútua (guia canina)', 'Função de grupo', 'Oclusão balanceada bilateral', 'Manter atual'];
 const DEFAULT_PHRASES = ['Peço vídeo validação sff', 'Utilizar valores de inclinação condilar e ângulo de Bennett no articulador para bruxómanos'];
@@ -388,24 +388,24 @@ function findings(s, info = S.c.info) {
     'Limiares de perceção por leigos: desvio ≥ 2 mm e inclinação ≥ 5° (Silva et al. 2013); a inclinação é menos tolerada do que o desvio paralelo (Kokich et al. 1999).',
     'desvio ≥ 2 mm; inclinação ≥ 5°', pick('lm'), (m, ap) => {
       const parts = [];
-      if (m.lmMm != null && Math.abs(m.lmMm) >= rule('lmMm')) parts.push(`desviar ${mmS(m.lmMm, ap)} para o ${Q(m.lmPx < 0)}`);
-      if (Math.abs(m.lmDeg) >= rule('lmDeg')) parts.push(`corrigir inclinação (${fmt(Math.abs(m.lmDeg))}°)`);
+      if (m.lmMm != null && Math.abs(m.lmMm) >= rule('lmMm')) parts.push(`deslocar ${mmS(m.lmMm, ap)} para o ${Q(m.lmPx < 0)}`);
+      if (Math.abs(m.lmDeg) >= rule('lmDeg')) parts.push(`endireitar (inclinada ${fmt(Math.abs(m.lmDeg))}°)`);
       return { measured: `${m.lmMm == null ? 'desvio sem escala' : Math.abs(m.lmMm) < .05 ? 'sem desvio' : mmS(m.lmMm, ap) + ' para o ' + Q(m.lmPx > 0)}; inclinação ${fmt(Math.abs(m.lmDeg))}°`,
-        prop: parts.join(' e '), sev: Math.max(m.lmMm == null ? 0 : Math.abs(m.lmMm) / rule('lmMm'), Math.abs(m.lmDeg) / rule('lmDeg')) };
+        prop: parts.join('; '), sev: Math.max(m.lmMm == null ? 0 : Math.abs(m.lmMm) / rule('lmMm'), Math.abs(m.lmDeg) / rule('lmDeg')) };
     });
 
   add('pl', 'Plano oclusal', 'plano', 'Inclinação até 2° é aceite; a partir de ≈ 3° é percetível por leigos (Silva et al. 2013).', 'inclinação ≥ 3°', pick('pl'), (m, ap) => {
     const low = Q(m.plDeg > 0), high = Q(m.plDeg <= 0);
     return { measured: `${fmt(Math.abs(m.plDeg))}° em relação à bipupilar` + (Math.abs(m.plDeg) >= .05 ? `, descai para o ${low}` : ''),
-      prop: Math.abs(m.plDeg) >= rule('plDeg') ? `corrigir tilt, está a descair para o ${low} (${fmt(Math.abs(m.plDeg))}°${m.plMm != null ? `; ${mmS(m.plMm, ap)} entre as cúspides dos caninos` : ''}): subir plano no ${low} e/ou descer no ${high}` : '',
+      prop: Math.abs(m.plDeg) >= rule('plDeg') ? `nivelar: subir no ${low} e/ou descer no ${high} (inclinado ${fmt(Math.abs(m.plDeg))}° para o ${low}${m.plMm != null ? `; ${mmS(m.plMm, ap)} entre caninos` : ''})` : '',
       sev: Math.abs(m.plDeg) / rule('plDeg') };
   });
 
   add('cb', 'Corredor bucal', 'corredor', 'Corredores mínimos são preferidos por leigos (Moore et al. 2005); acima de ≈ 15% o sorriso é avaliado como menos atrativo. Não há limite inferior definido na literatura.',
     'total ≤ 15%', get('sorA', 'cb'), m => {
       const pct = `${fmt(m.cbR, 0)}% no 1Q + ${fmt(m.cbL, 0)}% no 2Q`, asym = Math.abs(m.cbR - m.cbL) >= 3; let prop = '';
-      if (m.cbT > rule('cbMax')) prop = 'alargar arcada' + (asym ? `, especialmente no ${Q(m.cbL > m.cbR)}` : '') + `, para reduzir corredor (${pct})`;
-      else if (rule('cbMin') > 0 && m.cbT < rule('cbMin')) prop = 'estreitar arcada de ambos os lados' + (asym ? `, especialmente no ${Q(m.cbL < m.cbR)}` : '') + `, para aumentar corredor (${pct})`;
+      if (m.cbT > rule('cbMax')) prop = 'alargar arcada' + (asym ? ` (sobretudo no ${Q(m.cbL > m.cbR)})` : '') + ` para reduzir o corredor: ${fmt(m.cbT, 0)}% → ≤ ${rule('cbMax')}%`;
+      else if (rule('cbMin') > 0 && m.cbT < rule('cbMin')) prop = 'estreitar arcada' + (asym ? ` (sobretudo no ${Q(m.cbL < m.cbR)})` : '') + ` para aumentar o corredor: ${fmt(m.cbT, 0)}% → ≥ ${rule('cbMin')}%`;
       return { measured: `${fmt(m.cbT, 0)}% da largura do sorriso (${pct})`, prop, sev: Math.max(m.cbT / rule('cbMax'), rule('cbMin') > 0 ? rule('cbMin') / Math.max(.1, m.cbT) : 0) };
     });
 
@@ -417,7 +417,7 @@ function findings(s, info = S.c.info) {
       if (!tg) return { measured: `${ap}${fmt(m.restMm)} mm (sem alvo: indique sexo e idade)` };
       const d = tg.v - m.restMm;
       return { measured: `${ap}${fmt(m.restMm)} mm (alvo ${fmt(tg.v)} mm)`,
-        prop: Math.abs(d) >= rule('restTol') ? `${d > 0 ? 'alongar' : 'encurtar'} bordo incisal ${mmS(d, ap)} (exposição em repouso ${ap}${fmt(m.restMm)} mm; referência ${fmt(tg.v)} mm)` : '',
+        prop: Math.abs(d) >= rule('restTol') ? `${d > 0 ? 'alongar' : 'encurtar'} ${mmS(d, ap)} (exposição em repouso: ${ap}${fmt(m.restMm)} → ${fmt(tg.v)} mm)` : '',
         sev: Math.abs(d) / rule('restTol') };
     });
 
@@ -425,7 +425,7 @@ function findings(s, info = S.c.info) {
     'gengiva < 3 mm', get('sorA', 'smile'), (m, ap) => {
       const g = m.gingMm, cls = g > 0 || (g == null && m.expoPct >= 100) ? 'sorriso alto' : m.expoPct >= 75 ? 'sorriso médio' : 'sorriso baixo';
       return { measured: (g > 0 ? `gengiva ${mmS(g, ap)}` : `${fmt(m.expoPct ?? 0, 0)}% da coroa do IC`) + ` — ${cls}`,
-        prop: g != null && g >= rule('ging') ? `exposição gengival de ${mmS(g, ap)} no sorriso máximo: rever posição da margem cervical / transição` : '',
+        prop: g != null && g >= rule('ging') ? `rever margem cervical / transição: ${mmS(g, ap)} de gengiva visível no sorriso máximo (limite ${fmt(rule('ging'), 0)} mm)` : '',
         sev: g == null ? 0 : g / rule('ging') };
     });
 
@@ -433,44 +433,44 @@ function findings(s, info = S.c.info) {
   add('wh', 'Proporção largura/altura dos IC', 'forma', 'Ideal ≈ 78–80% (Ward 2001); intervalo habitualmente aceite 75–85%.', '75–85% (ideal 78–80%)', teeth, m => {
     const avg = (m.wh11 + m.wh21) / 2;
     return { measured: `11: ${fmt(m.wh11, 0)}% · 21: ${fmt(m.wh21, 0)}%`,
-      prop: avg > rule('whMax') ? `IC com largura/altura de ${fmt(avg, 0)}% (largos/curtos): alongar ou estreitar para ≈ 78–80%`
-        : avg < rule('whMin') ? `IC com largura/altura de ${fmt(avg, 0)}% (estreitos/longos): alargar ou encurtar para ≈ 78–80%` : '',
+      prop: avg > rule('whMax') ? `IC largos/curtos: alongar ou estreitar (largura/altura ${fmt(avg, 0)}% → 78–80%)`
+        : avg < rule('whMin') ? `IC estreitos/longos: alargar ou encurtar (largura/altura ${fmt(avg, 0)}% → 78–80%)` : '',
       sev: rangeSev(avg, rule('whMin'), rule('whMax')) };
   });
   add('lc', 'Largura aparente lateral/central', 'largura', 'Vista frontal: proporção RED 70% (Ward 2001); 66% (Preston 1993); proporção áurea 62% (Levin 1978). Canino/lateral 84% (Preston 1993).',
     'lateral 62–70% do central', teeth, m => {
       const bad = [];
       for (const [v, t] of [[m.lcR, '12'], [m.lcL, '22']]) if (v < rule('lcMin') || v > rule('lcMax'))
-        bad.push(`${t} com ${fmt(v, 0)}% da largura aparente do central: ${v < rule('lcMin') ? 'alargar' : 'estreitar'} (referência 62–70%)`);
+        bad.push(`${v < rule('lcMin') ? 'alargar' : 'estreitar'} ${t} (${fmt(v, 0)}% do central → 62–70%)`);
       return { measured: `12/11: ${fmt(m.lcR, 0)}% · 22/21: ${fmt(m.lcL, 0)}% (canino/lateral ${fmt(m.clR, 0)}% · ${fmt(m.clL, 0)}%)`, prop: bad.join('; '),
         sev: Math.max(rangeSev(m.lcR, rule('lcMin'), rule('lcMax')), rangeSev(m.lcL, rule('lcMin'), rule('lcMax'))) };
     });
   add('symW', 'Simetria de largura 11/21', 'largura', 'Uma diferença de 2 mm na largura de um IC é detetada por dentistas e leigos (Kokich et al. 2006).', 'diferença < 2 mm', teeth, (m, ap) => ({
     measured: m.dW == null ? 'sem escala' : `11: ${ap}${fmt(m.w11)} mm · 21: ${ap}${fmt(m.w21)} mm`,
-    prop: m.dW != null && Math.abs(m.dW) >= rule('symW') ? `igualar largura de 11 e 21 (${m.dW > 0 ? '11' : '21'} mais largo ${mmS(m.dW, ap)})` : '',
+    prop: m.dW != null && Math.abs(m.dW) >= rule('symW') ? `igualar largura de 11 e 21 (${m.dW > 0 ? '11' : '21'} tem mais ${mmS(m.dW, ap)})` : '',
     sev: m.dW == null ? 0 : Math.abs(m.dW) / rule('symW') }));
   add('symZ', 'Margens cervicais 11/21', 'margem', 'Assimetrias de comprimento coronário são detetadas primeiro por ortodontistas (Kokich et al. 2006); o limiar de 1 mm é um critério clínico, ajustável.', 'desnível < 1 mm', teeth, (m, ap) => ({
     measured: m.dZ == null ? 'sem escala' : Math.abs(m.dZ) < .05 ? 'niveladas' : `desnível ${mmS(m.dZ, ap)} (${m.dZ > 0 ? '21' : '11'} mais apical)`,
-    prop: m.dZ != null && Math.abs(m.dZ) >= rule('symZ') ? `nivelar margens cervicais de 11 e 21 (${m.dZ > 0 ? '21' : '11'} mais apical ${mmS(m.dZ, ap)})` : '',
+    prop: m.dZ != null && Math.abs(m.dZ) >= rule('symZ') ? `nivelar margens de 11 e 21 (${m.dZ > 0 ? '21' : '11'} está ${mmS(m.dZ, ap)} mais apical)` : '',
     sev: m.dZ == null ? 0 : Math.abs(m.dZ) / rule('symZ') }));
   add('symI', 'Bordos incisais 11/21', 'bordo', 'O limiar de 1 mm é um critério clínico, ajustável (cf. Kokich et al. 2006).', 'desnível < 1 mm', teeth, (m, ap) => ({
     measured: m.dI == null ? 'sem escala' : Math.abs(m.dI) < .05 ? 'nivelados' : `desnível ${mmS(m.dI, ap)} (${m.dI > 0 ? '11' : '21'} mais longo)`,
-    prop: m.dI != null && Math.abs(m.dI) >= rule('symI') ? `nivelar bordos incisais de 11 e 21 (${m.dI > 0 ? '11' : '21'} mais longo ${mmS(m.dI, ap)})` : '',
+    prop: m.dI != null && Math.abs(m.dI) >= rule('symI') ? `nivelar bordos de 11 e 21 (${m.dI > 0 ? '11' : '21'} está ${mmS(m.dI, ap)} mais longo)` : '',
     sev: m.dI == null ? 0 : Math.abs(m.dI) / rule('symI') }));
 
   add('prof', 'Suporte labial (perfil)', 'suporte',
     'Ângulo nasolabial: referência 102° (Legan & Burstone 1980), intervalo clínico habitual 90–110°. Linha E de Ricketts: lábio superior ≈ 4 mm e inferior ≈ 2 mm atrás da linha (adulto caucasiano). Sem calibração, a escala é transferida da foto 1 (valores em mm aproximados).',
     'nasolabial 90–110°; linha E −4 / −2 mm', get('pRep', 'prof'), (m, ap) => {
       const lo = rule('nlMin'), hi = rule('nlMax'), t = rule('eTol'), why = []; let up = 0;
-      if (m.nl > hi) { up++; why.push(`ângulo nasolabial obtuso (${fmt(m.nl, 0)}°)`); } else if (m.nl < lo) { up--; why.push(`ângulo nasolabial agudo (${fmt(m.nl, 0)}°)`); }
+      if (m.nl > hi) { up++; why.push(`nasolabial ${fmt(m.nl, 0)}°`); } else if (m.nl < lo) { up--; why.push(`nasolabial ${fmt(m.nl, 0)}°`); }
       if (m.ls != null) {
         if (m.ls < -4 - t) { up++; why.push(`lábio superior ${mmS(m.ls, ap)} atrás da linha E`); }
         else if (m.ls > -4 + t) { up--; why.push(`lábio superior ${m.ls >= 0 ? `${mmS(m.ls, ap)} à frente da` : `só ${mmS(m.ls, ap)} atrás da`} linha E`); }
       }
       const eStr = v => v == null ? 'sem escala' : `${ap}${v < 0 ? '−' : '+'}${fmt(Math.abs(v))} mm`;
       return { measured: `nasolabial ${fmt(m.nl, 0)}°; linha E: lábio sup. ${eStr(m.ls)}, inf. ${eStr(m.li)}`,
-        prop: up > 0 ? `aumentar suporte do lábio superior (${why.join('; ')}): vestibularizar dentes anteriores e/ou aumentar flange vestibular`
-          : up < 0 ? `reduzir suporte do lábio superior (${why.join('; ')})` : why.length ? `avaliar suporte labial — indicadores divergentes (${why.join('; ')})` : '',
+        prop: up > 0 ? `aumentar suporte do lábio superior: vestibularizar anteriores e/ou aumentar flange vestibular (${why.join('; ')})`
+          : up < 0 ? `reduzir suporte do lábio superior: palatinizar anteriores e/ou reduzir flange vestibular (${why.join('; ')})` : why.length ? `avaliar suporte labial (indicadores divergentes: ${why.join('; ')})` : '',
         sev: Math.max(rangeSev(m.nl, lo, hi), m.ls == null ? 0 : Math.abs(m.ls + 4) / t) };
     });
 
@@ -482,7 +482,7 @@ function findings(s, info = S.c.info) {
     const r = rp.thirds.low / rp.thirds.mid, d = (r - 1) * 100;
     dvo.measured = `terço inferior = ${fmt(r * 100, 0)}% do terço médio`;
     dvo.sev = Math.abs(d) / rule('terTol');
-    if (Math.abs(d) >= rule('terTol')) dvo.prop = d < 0 ? `terço inferior reduzido (${fmt(r * 100, 0)}% do terço médio): avaliar aumento da DVO` : `terço inferior aumentado (${fmt(r * 100, 0)}% do terço médio): avaliar redução da DVO`;
+    if (Math.abs(d) >= rule('terTol')) dvo.prop = d < 0 ? `avaliar aumento (terço inferior = ${fmt(r * 100, 0)}% do médio)` : `avaliar redução (terço inferior = ${fmt(r * 100, 0)}% do médio)`;
   }
   rows.push(dvo);
   return rows;
@@ -1282,7 +1282,7 @@ function missing(s, o) {
   return m;
 }
 function slidePlan(s, o) {
-  const plan = [{ kind: 'cover' }];
+  const plan = [{ kind: 'cover' }, { kind: 'cons' }];
   for (const sl of SLOTS) {
     const p = s.photos[sl.id]; if (!p || !imgOf(s, sl.id)) continue;
     plan.push({ kind: 'photo', slot: sl.id, mode: 'plain' });
@@ -1290,7 +1290,6 @@ function slidePlan(s, o) {
     if (o.sim && hasSim(p, sl, s)) plan.push({ kind: 'photo', slot: sl.id, mode: 'sim' });
   }
   if (o.summary) { const rows = findings(s).filter(r => !r.todo), n = Math.ceil(rows.length / 6); for (let i = 0; i < n; i++) plan.push({ kind: 'summary', rows: rows.slice(i * 6, i * 6 + 6), part: n > 1 ? `${i + 1}/${n}` : '' }); }
-  plan.push({ kind: 'cons' });
   return plan;
 }
 function coverLines(s, o) {
@@ -1299,29 +1298,33 @@ function coverLines(s, o) {
   if (S.c.sessions.length > 1) rows.push(['Prova', `${s.name}${s.date ? ` (${new Date(s.date).toLocaleDateString('pt-PT')})` : ''}`]);
   return { name, rows };
 }
-function consLines(s) {
-  const vals = composeCons(s), out = [];
+function consGroups(s) {
+  const v = composeCons(s), change = [], keep = [];
   for (const [f, l] of CONS) {
-    const v = (vals[f] || '').trim(); if (!v) continue;
-    if (f === 'notas') v.split('\n').filter(x => x.trim()).forEach(x => out.push(['', x.trim()]));
-    else out.push([l, v]);
-    if (f === 'suporte' || (f === 'plano' && !vals.suporte)) out.push(...funcLines(s));
+    if (f === 'cor' || f === 'notas') continue;
+    const t = (v[f] || '').trim(); if (!t) continue;
+    if (/^manter\.?$/i.test(t)) keep.push(l); else change.push([l, t]);
   }
-  if (!vals.suporte && !vals.plano) out.push(...funcLines(s));
-  return out;
+  const other = [], cor = (v.cor || '').trim();
+  if (cor) other.push(['Cor', cor]);
+  other.push(...funcLines(s).map(([l, t]) => [l || 'Atenção', t]));
+  return { change, keep, other, notes: (v.notas || '').split('\n').map(x => x.trim()).filter(Boolean) };
 }
+const PHOTO_CAP = { plain: '', lines: 'linhas de referência', sim: 'simulação da posição pretendida' };
+const photoCaption = (id, mode) => `Foto ${slotNum(id)} · ${slotOf(id).t.replace('Face — ', '').replace(/^./, c => c.toUpperCase())}${PHOTO_CAP[mode] ? ` — ${PHOTO_CAP[mode]}` : ''}`;
+const fileBase = (s, o) => `Comunicação Lab - ${((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '')}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}`;
 function renderExportar() {
   const s = sess(), o = S.settings.exp, el = $('[data-step=exportar]');
   const draw = () => {
     const miss = missing(s, o), plan = slidePlan(s, o);
     el.innerHTML = `<div class="card"><h2>Exportar para o técnico</h2>
       ${miss.length ? `<ul class="warns">${miss.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : '<p class="small ok-t">✓ Pronto para exportar</p>'}
-      <label class="chk"><input type="checkbox" data-opt="summary" ${o.summary ? 'checked' : ''}> Incluir diapositivo-resumo da análise (medido, referência e indicação)</label>
+      <label class="chk"><input type="checkbox" data-opt="summary" ${o.summary ? 'checked' : ''}> Incluir anexo com as medições (medido, referência e indicação)</label>
       <label class="chk"><input type="checkbox" data-opt="sim" ${o.sim ? 'checked' : ''}> Incluir diapositivos de simulação (posição alvo sobre a foto)</label>
       <label class="chk"><input type="checkbox" data-opt="anon" ${o.anon ? 'checked' : ''}> Anonimizar: código em vez do nome e barra nos olhos</label>
-      <div class="acts"><button class="primary" data-act="pptx" ${miss.length ? 'disabled' : ''}>Exportar PowerPoint</button><button data-act="caseFile">Exportar ficheiro do caso</button></div>
+      <div class="acts"><button class="primary" data-act="pptx" ${miss.length ? 'disabled' : ''}>Exportar PowerPoint</button><button class="primary" data-act="pdf" ${miss.length ? 'disabled' : ''}>Exportar PDF</button><button data-act="caseFile">Exportar ficheiro do caso</button></div>
       <p class="small muted">As fotografias são processadas apenas neste dispositivo; ao exportar, os metadados das fotos (EXIF, localização) são removidos.</p></div>
-      <div class="card"><h2>Pré-visualização <small>${plan.length} diapositivos</small></h2><div class="slides" id="slides"></div></div>
+      <div class="card"><h2>Pré-visualização <small>${plan.length} diapositivos · o PDF segue a mesma ordem</small></h2><div class="slides" id="slides"></div></div>
       <div class="next"><button data-go="proposta">‹ Proposta</button></div>`;
     for (const inp of $$('[data-opt]', el)) inp.onchange = () => { o[inp.dataset.opt] = inp.checked; saveSettings(); draw(); };
     const wrap = $('#slides'), K = { plain: '', lines: 'linhas', sim: 'simulação' };
@@ -1329,8 +1332,8 @@ function renderExportar() {
       const d = document.createElement('div'); d.className = 'sl';
       if (it.kind === 'photo') { const c = renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
       else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx"><b>Paciente: ${esc(c.name || '')}</b>${c.rows.map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
-      else if (it.kind === 'summary') d.innerHTML = `<div class="tx"><b>Análise ${it.part}</b>${it.rows.map(r => `<div>${ICON[statusOf(r)]} ${esc(r.crit)}</div>`).join('')}</div>`;
-      else d.innerHTML = `<div class="tx"><b style="text-align:center">Considerações</b>${consLines(s).map(([l, v]) => `<div>${l ? `<b style="display:inline;font-size:inherit">${esc(l)}:</b> ` : ''}${esc(v)}</div>`).join('')}</div>`;
+      else if (it.kind === 'summary') d.innerHTML = `<div class="tx"><b>Anexo · medições ${it.part}</b>${it.rows.map(r => `<div>${ICON[statusOf(r)]} ${esc(r.crit)}</div>`).join('')}</div>`;
+      else { const g = consGroups(s); d.innerHTML = `<div class="tx"><b>Indicações para o técnico</b>${g.change.length ? `<div style="color:#ff7a4d;font-weight:700;margin-top:3px">A ALTERAR</div>${g.change.map(([l, v], i) => `<div>${i + 1}. <b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}` : ''}${g.keep.length ? `<div style="font-weight:700;margin-top:3px">MANTER</div><div>${esc(g.keep.join(' · '))}</div>` : ''}${g.other.map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}${g.notes.map(n => `<div>• ${esc(n)}</div>`).join('')}</div>`; }
       d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
     });
   };
@@ -1349,18 +1352,29 @@ function buildPres(s, o) {
         sl.addText(c.rows.flatMap(([l, v], i) => [{ text: `${l}: `, options: { bold: true } }, { text: v, options: { breakLine: i < c.rows.length - 1 } }]),
           { x: .76, y: 2, w: 12.7, h: 8.3, fontFace: FONT, fontSize: 26, color: WHITE, valign: 'top', paraSpaceAfter: 22, isTextBox: true });
       } else if (it.kind === 'photo') {
-        const c = renderPhoto(s, it.slot, it.mode, { anon: o.anon, bg: '#000000' }), k = Math.min((SW - .4) / c.width, (SH - .4) / c.height), w = c.width * k, h = c.height * k;
-        sl.addImage({ data: c.toDataURL('image/jpeg', .92), x: (SW - w) / 2, y: (SH - h) / 2, w, h, altText: `${slotOf(it.slot).t}${it.mode === 'lines' ? ' — linhas de referência' : it.mode === 'sim' ? ' — simulação da posição alvo' : ''}` });
+        const c = renderPhoto(s, it.slot, it.mode, { anon: o.anon, bg: '#000000' }), top = .78, k = Math.min((SW - .4) / c.width, (SH - top - .2) / c.height), w = c.width * k, h = c.height * k;
+        sl.addText(photoCaption(it.slot, it.mode), { x: .4, y: .18, w: SW - .8, h: .5, fontFace: FONT, fontSize: 16, color: 'BBBBBB', isTextBox: true });
+        sl.addImage({ data: c.toDataURL('image/jpeg', .92), x: (SW - w) / 2, y: top + (SH - top - .2 - h) / 2, w, h, altText: `${slotOf(it.slot).t}${it.mode === 'lines' ? ' — linhas de referência' : it.mode === 'sim' ? ' — simulação da posição alvo' : ''}` });
       } else if (it.kind === 'summary') {
-        sl.addText(`Análise${it.part ? ` (${it.part})` : ''}`, { x: .6, y: .35, w: 13, h: .9, fontFace: FONT, fontSize: 34, bold: true, color: WHITE, isTextBox: true });
+        sl.addText(`Anexo · medições${it.part ? ` (${it.part})` : ''}`, { x: .6, y: .35, w: 13, h: .9, fontFace: FONT, fontSize: 32, bold: true, color: WHITE, isTextBox: true });
+        sl.addText('✕ a corrigir   ·   ! no limite   ·   ✓ dentro da referência   ·   ≈ valor aproximado (sem calibração)', { x: .5, y: SH - .65, w: 13.2, h: .4, fontFace: FONT, fontSize: 12, color: '999999', isTextBox: true });
         const hd = ['Critério', 'Medido', 'Referência', 'Indicação'].map(t => ({ text: t, options: { bold: true, fill: { color: '1F2228' } } }));
         const body = it.rows.map(r => [`${ICON[statusOf(r)]}  ${r.crit}`, r.measured, r.refShort, r.prop ? (decision(s, r) === 'ignore' ? 'Ignorado' : cap(decidedText(s, r))) : 'Manter']);
         sl.addTable([hd, ...body], { x: .5, y: 1.45, w: 13.2, colW: [2.8, 3.4, 2.8, 4.2], fontFace: FONT, fontSize: 13, color: WHITE, fill: { color: '000000' }, border: { type: 'solid', pt: .75, color: '3A3F48' }, valign: 'top', margin: .08 });
       } else {
-        sl.addText('Considerações', { x: .76, y: .48, w: 12.7, h: 1.1, fontFace: FONT, fontSize: 44, bold: true, color: WHITE, align: 'center', isTextBox: true });
-        const items = consLines(s), runs = items.flatMap(([l, v], i) => { const last = { text: v, options: { breakLine: i < items.length - 1 } }; return l ? [{ text: `${l}: `, options: { bold: true } }, last] : [last]; });
-        const chars = items.reduce((n, [l, v]) => n + l.length + v.length, 0), size = chars > 1300 ? 15 : chars > 1000 ? 17 : chars > 700 || items.length > 11 ? 20 : 24;
-        if (runs.length) sl.addText(runs, { x: .63, y: 1.67, w: 12.96, h: 8.6, fontFace: FONT, fontSize: size, color: WHITE, valign: 'top', paraSpaceAfter: 8, isTextBox: true });
+        const g = consGroups(s), ACC = 'FF6A33', runs = [];
+        const head = t => runs.push({ text: t, options: { bold: true, color: ACC, fontSize: 15, breakLine: true, paraSpaceBefore: runs.length ? 14 : 0 } });
+        const item = (l, v, n) => runs.push({ text: `${n ? n + '.  ' : ''}${l}: `, options: { bold: true } }, { text: v, options: { breakLine: true } });
+        if (g.change.length) { head('A ALTERAR'); g.change.forEach(([l, v], i) => item(l, v, i + 1)); }
+        if (g.keep.length) { head('MANTER'); runs.push({ text: g.keep.join('  ·  '), options: { breakLine: true } }); }
+        if (g.other.length) { head('COR E OCLUSÃO'); g.other.forEach(([l, v]) => item(l, v)); }
+        if (g.notes.length) { head('NOTAS'); g.notes.forEach(n => runs.push({ text: `•  ${n}`, options: { breakLine: true } })); }
+        if (runs.length) runs[runs.length - 1].options.breakLine = false;
+        const chars = runs.reduce((n, r) => n + r.text.length, 0), lines = runs.filter(r => r.options.breakLine).length;
+        const size = chars > 1300 || lines > 20 ? 15 : chars > 950 || lines > 16 ? 17 : chars > 650 || lines > 12 ? 20 : 23;
+        sl.addText('Indicações para o técnico', { x: .7, y: .45, w: 12.8, h: 1, fontFace: FONT, fontSize: 36, bold: true, color: WHITE, isTextBox: true });
+        if (runs.length) sl.addText(runs, { x: .7, y: 1.6, w: 12.8, h: 8.6, fontFace: FONT, fontSize: size, color: WHITE, valign: 'top', paraSpaceAfter: 6, isTextBox: true });
+        else sl.addText('Sem alterações: manter tudo como na prova.', { x: .7, y: 1.6, w: 12.8, h: 1, fontFace: FONT, fontSize: 22, color: WHITE, isTextBox: true });
       }
     }
     return pres;
@@ -1370,10 +1384,95 @@ async function exportPptx() {
   const s = sess(), o = S.settings.exp, btn = $('[data-act=pptx]'); if (btn) { btn.disabled = true; btn.textContent = 'A exportar…'; }
   try {
     const pres = buildPres(s, o);
-    const nm = ((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '');
-    if (await saveFile(await pres.write({ outputType: 'blob' }), `Comunicação Lab - ${nm}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}.pptx`)) toast('PowerPoint exportado', 'ok');
+    if (await saveFile(await pres.write({ outputType: 'blob' }), fileBase(s, o) + '.pptx')) toast('PowerPoint exportado', 'ok');
   } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'bad'); }
   if (btn) { btn.disabled = false; btn.textContent = 'Exportar PowerPoint'; }
+}
+// PDF A4 horizontal, fundo branco (imprimível): capa + indicações, fotos (uma por página), anexo com medições.
+function buildPdf(s, o) {
+  const { jsPDF } = window.jspdf, W = 297, H = 210, M = 16, CW = W - 2 * M, doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
+  // Helvetica do PDF só cobre Latin-1: trocar símbolos que não existem nela
+  const T = t => String(t ?? '').replace(/≈\s?/g, '~').replace(/→/g, '->').replace(/≤\s?/g, '<= ').replace(/≥\s?/g, '>= ').replace(/−/g, '-').replace(/∥/g, '//').replace(/↔/g, '<->').replace(/[✓✕]/g, '').replace(/[^\x00-\xFF–—‘’“”•…]/g, '');
+  const ACC = [230, 70, 15], INK = [20, 20, 22], GREY = [110, 110, 118], lh = sz => sz * .3528 * 1.32;
+  const c = coverLines(s, o), title = T(`Comunicação Lab · ${c.name || ''}${S.c.sessions.length > 1 ? ' · ' + s.name : ''}`);
+  let y = M;
+  const foot = () => { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text(title, M, H - 8); doc.text(String(doc.getNumberOfPages()), W - M, H - 8, { align: 'right' }); };
+  const newPage = () => { foot(); doc.addPage(); y = M; };
+  const text = (t, { size = 11, bold = false, color = INK, x = M, w = CW, gap = 1.2 } = {}) => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size); doc.setTextColor(...color);
+    for (const ln of doc.splitTextToSize(T(t), w)) { if (y + lh(size) > H - 15) newPage(); doc.text(ln, x, y + lh(size) * .78); y += lh(size); }
+    y += gap;
+  };
+  const head = t => { if (y + 16 > H - 15) newPage(); y += 3; doc.setFillColor(...ACC); doc.rect(M, y + .6, 2.2, 4.4, 'F'); text(t, { size: 10.5, bold: true, color: ACC, x: M + 4.5, gap: 2 }); };
+
+  // página 1: identificação + indicações
+  text(`Paciente: ${c.name || ''}`, { size: 22, bold: true, gap: 3 });
+  const cols = 3, cw = CW / cols, rows = c.rows.filter(([, v]) => v);
+  for (let i = 0; i < rows.length; i += cols) {
+    if (y + 12 > H - 15) newPage();
+    rows.slice(i, i + cols).forEach(([l, v], k) => { const x = M + k * cw;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...GREY); doc.text(T(l).toUpperCase(), x, y + 3);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); doc.setTextColor(...INK); doc.text(doc.splitTextToSize(T(v), cw - 4)[0], x, y + 8.5); });
+    y += 13;
+  }
+  doc.setDrawColor(215); doc.setLineWidth(.3); doc.line(M, y + 1, W - M, y + 1); y += 6;
+  text('Indicações para o técnico', { size: 17, bold: true, gap: 1 });
+  const g = consGroups(s), item = (l, v, n) => {
+    const x = M + (n ? 8 : 0);
+    if (y + 12 > H - 15) newPage();
+    if (n) { doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); doc.setTextColor(...ACC); doc.text(String(n), M + 1, y + lh(12.5) * .78); }
+    text(l, { size: 12.5, bold: true, x, w: CW - (x - M), gap: .2 }); text(v, { size: 12.5, x, w: CW - (x - M), gap: 2.4 });
+  };
+  if (g.change.length) { head('A ALTERAR'); g.change.forEach(([l, v], i) => item(l, v, i + 1)); }
+  if (g.keep.length) { head('MANTER'); text(g.keep.join('  ·  '), { size: 12.5, gap: 2 }); }
+  if (g.other.length) { head('COR E OCLUSÃO'); g.other.forEach(([l, v]) => text(`${l}: ${v}`, { size: 12.5, gap: 1.6 })); }
+  if (g.notes.length) { head('NOTAS'); g.notes.forEach(n => text(`•  ${n}`, { size: 12.5, gap: 1.6 })); }
+  if (!g.change.length && !g.keep.length && !g.other.length && !g.notes.length) text('Sem alterações: manter tudo como na prova.', { size: 12 });
+
+  // fotos
+  for (const it of slidePlan(s, o).filter(x => x.kind === 'photo')) {
+    newPage();
+    const cv = renderPhoto(s, it.slot, it.mode, { anon: o.anon, bg: '#ffffff', maxW: 2200 });
+    if (!cv) continue;
+    text(photoCaption(it.slot, it.mode), { size: 12, bold: true, gap: 2 });
+    const bh = H - 15 - y, k = Math.min(CW / cv.width, bh / cv.height), w = cv.width * k, h = cv.height * k;
+    doc.addImage(cv.toDataURL('image/jpeg', .9), 'JPEG', M + (CW - w) / 2, y + (bh - h) / 2, w, h, undefined, 'FAST');
+  }
+
+  // anexo: medições
+  if (o.summary) {
+    const rows = findings(s).filter(r => !r.todo);
+    if (rows.length) {
+      newPage();
+      text('Anexo · medições', { size: 17, bold: true, gap: 1 });
+      text('Laranja: a corrigir · amarelo: no limite · verde: dentro da referência · ~ valor aproximado (sem calibração)', { size: 9, color: GREY, gap: 3 });
+      const CWS = [60, 70, 55, 80], HD = ['Critério', 'Medido', 'Referência', 'Indicação'], SZ = 9.5, pad = 2;
+      const col = { bad: ACC, warn: [228, 178, 40], ok: [60, 170, 95], na: [170, 170, 170] };
+      const header = () => { doc.setFillColor(34, 34, 38); doc.rect(M, y, CW, 7, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(SZ); doc.setTextColor(255);
+        let x = M; HD.forEach((t, i) => { doc.text(t, x + pad, y + 4.8); x += CWS[i]; }); y += 7; };
+      header();
+      for (const r of rows) {
+        const st = statusOf(r), cells = [r.crit, r.measured, r.refShort, r.prop ? (decision(s, r) === 'ignore' ? 'Ignorado (manter)' : cap(decidedText(s, r))) : 'Manter'];
+        doc.setFontSize(SZ); const L = cells.map((t, i) => doc.splitTextToSize(T(t), CWS[i] - 2 * pad - (i ? 0 : 4))), rh = Math.max(...L.map(l => l.length)) * lh(SZ) + 2 * pad;
+        if (y + rh > H - 15) { newPage(); header(); }
+        let x = M; L.forEach((ls, i) => { doc.setFont('helvetica', i === 0 || i === 3 ? 'bold' : 'normal'); doc.setTextColor(...(i === 2 ? GREY : INK));
+          doc.text(ls, x + pad + (i ? 0 : 4), y + pad + lh(SZ) * .78); x += CWS[i]; });
+        doc.setFillColor(...col[st]); doc.circle(M + pad + 1.3, y + pad + 1.8, 1.3, 'F');
+        y += rh; doc.setDrawColor(225); doc.line(M, y, W - M, y);
+      }
+    }
+  }
+  foot();
+  return doc;
+}
+async function exportPdf() {
+  if (!window.jspdf?.jsPDF) { toast('Biblioteca de PDF não carregada — recarregue a página', 'bad'); return; }
+  const s = sess(), o = S.settings.exp, btn = $('[data-act=pdf]'); if (btn) { btn.disabled = true; btn.textContent = 'A exportar…'; }
+  try {
+    const doc = buildPdf(s, o);
+    if (await saveFile(doc.output('blob'), fileBase(s, o) + '.pdf')) toast('PDF exportado', 'ok');
+  } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'bad'); }
+  if (btn) { btn.disabled = false; btn.textContent = 'Exportar PDF'; }
 }
 const blobToDataURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
@@ -1458,6 +1557,7 @@ document.addEventListener('click', async e => {
     case 'pick': return $('#fileMulti').click();
     case 'addSess': return addSession();
     case 'pptx': return exportPptx();
+    case 'pdf': return exportPdf();
     case 'caseFile': return exportCaseFile();
     case 'resetRules': S.settings.rules = {}; saveSettings(); return renderProposta();
     case 'editPhrases': phraseEdit = !phraseEdit; return renderPhrases();
@@ -1503,4 +1603,4 @@ function route() {
   route();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, findings, renderPhoto, buildPres, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
