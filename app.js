@@ -1521,8 +1521,8 @@ function drawPage(sf, pg, n, N, s, o, ctx) {
     footer();
     sf.text(`Exportado em ${new Date().toLocaleDateString('pt-PT')}`, SW / 2 - 2, SH - .53, 4, .25, { size: 9, color: DK.DIM, align: 'center' });
   } else if (pg.kind === 'check') {
-    chrome('Guidelines para o técnico');
-    sf.text(`Guidelines para o técnico${pg.cont ? ' (continuação)' : ''}`, M, 1.12, SW - 2 * M, .5, { size: 26, bold: true });
+    chrome('Guidelines');
+    sf.text(`Guidelines${pg.cont ? ' (continuação)' : ''}`, M, 1.12, SW - 2 * M, .5, { size: 26, bold: true });
     for (const b of pg.blocks) {
       if (b.type === 'sec') { sf.text(b.t, M, b.y + .2, 8, .3, { size: 12, bold: true, color: DK.ACC }); continue; }
       const y = b.y + .08;
