@@ -1523,14 +1523,13 @@ function drawPage(sf, pg, n, N, s, o, ctx) {
   } else if (pg.kind === 'check') {
     chrome('Guidelines para o técnico');
     sf.text(`Guidelines para o técnico${pg.cont ? ' (continuação)' : ''}`, M, 1.12, SW - 2 * M, .5, { size: 26, bold: true });
-    sf.text('A laranja: alterações pedidas.', M, 1.68, SW - 2 * M, .3, { size: 11, color: DK.GREY });
     for (const b of pg.blocks) {
       if (b.type === 'sec') { sf.text(b.t, M, b.y + .2, 8, .3, { size: 12, bold: true, color: DK.ACC }); continue; }
       const y = b.y + .08;
       sf.text('•', M + .08, y, .3, b.h, { size: GL.size, color: DK.WHITE });
       if (b.type === 'note') { sf.text(b.t, GL.x, y, GL.R - GL.x, b.h, { size: GL.size }); continue; }
       const it = b.it;
-      sf.item(`${it.l}:`, it.v, GL.x, y, GL.R - GL.x, b.h, { size: GL.size, color: it.change ? DK.ACC2 : it.dim ? DK.DIM : DK.WHITE, bold: it.change || it.strong });
+      sf.item(`${it.l}:`, it.v, GL.x, y, GL.R - GL.x, b.h, { size: GL.size, color: DK.WHITE, bold: false }); // rótulo branco a negrito com sublinhado laranja; prescrição branca normal
     }
   } else {
     chrome(photoCaption(pg.slot, pg.mode));
@@ -1560,7 +1559,7 @@ function pptxSurface() {
     line(x1, y1, x2, y2, col, pt) { sl.addShape(pres.ShapeType.line, { x: x1, y: y1, w: x2 - x1, h: y2 - y1, line: { color: col, width: pt } }); },
     image(data, x, y, w, h, alt) { sl.addImage({ data, x, y, w, h, altText: alt }); },
     item(label, val, x, y, w, h, o = {}) {
-      sl.addText([{ text: label, options: { bold: true, underline: { style: 'sng' }, color: DK.WHITE } }, { text: ' ' + val, options: { bold: !!o.bold, color: o.color || DK.WHITE } }],
+      sl.addText([{ text: label, options: { bold: true, underline: { style: 'sng', color: DK.ACC }, color: DK.WHITE } }, { text: ' ' + val, options: { bold: !!o.bold, color: o.color || DK.WHITE } }],
         { x, y, w, h, fontFace: DK.FONT, fontSize: o.size || 12, valign: 'top', margin: 0, isTextBox: true });
     },
   };
@@ -1590,7 +1589,7 @@ function pdfSurface() {
       const sz = o.size || 12, lh = lhIn(sz), asc = sz / 72 * .9, L = pdfT(label), V = pdfT(val);
       font(sz, true); doc.setTextColor(255, 255, 255); doc.text(L, x, y + asc);
       const lw = doc.getTextWidth(L), sp = doc.getTextWidth(' ');
-      doc.setDrawColor(255, 255, 255); doc.setLineWidth(sz / 72 / 14); doc.line(x, y + asc + sz / 72 * .12, x + lw, y + asc + sz / 72 * .12);
+      doc.setDrawColor(...rgb(DK.ACC)); doc.setLineWidth(sz / 72 / 12); doc.line(x, y + asc + sz / 72 * .12, x + lw, y + asc + sz / 72 * .12);
       font(sz, o.bold); doc.setTextColor(...rgb(o.color || DK.WHITE));
       const first = doc.splitTextToSize(V, Math.max(.5, (w - lw - sp) * .95))[0] || '', rest = V.slice(first.length).trim();
       doc.text(first, x + lw + sp, y + asc);
@@ -1621,7 +1620,7 @@ function renderExportar() {
       const d = document.createElement('div'); d.className = 'sl';
       if (it.kind === 'photo') { const c = renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
       else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover"><span class="wm">Prostho<span class="mid"></span>Plan<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
-      else d.innerHTML = `<div class="tx"><b>Guidelines${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div>• <u><b style="display:inline;font-size:inherit">${esc(b.it.l)}:</b></u> <span${b.it.change ? ' style="color:#ff8a5c"' : ''}>${esc(b.it.v)}</span></div>`).join('')}</div>`;
+      else d.innerHTML = `<div class="tx"><b>Guidelines${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div>• <u style="text-decoration-color:#ff4f12"><b style="display:inline;font-size:inherit">${esc(b.it.l)}:</b></u> ${esc(b.it.v)}</div>`).join('')}</div>`;
       d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
     });
   };
