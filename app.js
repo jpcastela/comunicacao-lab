@@ -1403,16 +1403,34 @@ function consGroups(s) {
 }
 // Diapositivos e PDF partilham o mesmo desenho (4:3, fundo preto, marca «lab.»): deckPages() pagina, drawPage() desenha numa
 // «superfície» que pode ser o PowerPoint (PptxGenJS) ou o PDF (jsPDF). Unidades em polegadas, tamanhos de letra em pontos.
-const DK = { SW: 14.222, SH: 10.667, M: .55, ACC: 'FF4F12', ACC2: 'FF6A33', WHITE: 'FFFFFF', SOFT: 'DDDDE2', GREY: '9A9AA2', DIM: '6E6E76', RULE: '2E2E34', FONT: 'Helvetica Neue', TAG: 'Comunicação clínica → laboratório' };
+const DK = { SW: 14.222, SH: 10.667, M: .55, ACC: 'FF4F12', ACC2: 'FF6A33', WHITE: 'FFFFFF', SOFT: 'DDDDE2', GREY: '9A9AA2', DIM: '6E6E76', RULE: '2E2E34', FONT: 'Plus Jakarta Sans', TAG: 'Comunicação clínica → laboratório' };
 const REF_SLOTS = ['sorA', 'afast']; // sorriso máximo e afastadores: sempre em duplicado (sem linhas / bipupilar + linha média facial)
 const hasRef = p => !!(p?.pts?.E && p?.pts?.F);
-// Helvetica do PDF só cobre Latin-1: trocar símbolos que não existem nela
-const pdfT = t => String(t ?? '').replace(/≈\s?/g, '~').replace(/→/g, '->').replace(/≤\s?/g, '<= ').replace(/≥\s?/g, '>= ').replace(/−/g, '-').replace(/∥/g, '//').replace(/↔/g, '<->').replace(/[✓✕]/g, '').replace(/[^\x00-\xFF–—‘’“”•…]/g, '');
+// Letra da app (Plus Jakarta Sans, OFL) embutida no PDF; carregada em segundo plano e antes de exportar.
+const JK_FILES = { normal: 'PlusJakartaSans_400Regular.ttf', bold: 'PlusJakartaSans_700Bold.ttf', xbold: 'PlusJakartaSans_800ExtraBold.ttf' };
+let JK = null, JK_LOADING = null;
+function loadFonts() {
+  if (JK || JK_LOADING) return JK_LOADING || Promise.resolve(JK);
+  const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+  JK_LOADING = Promise.all(Object.entries(JK_FILES).map(async ([k, f]) => { const r = await fetch('vendor/fonts/' + f); if (!r.ok) throw new Error(f); return [k, b64(await r.arrayBuffer())]; }))
+    .then(e => (JK = Object.fromEntries(e))).catch(e => { console.warn('letra da app indisponível no PDF', e); JK_LOADING = null; return null; });
+  return JK_LOADING;
+}
+// regista a letra num documento jsPDF; devolve true se ficou disponível
+function useAppFont(doc) {
+  if (!JK) return false;
+  for (const [k, f] of Object.entries(JK_FILES)) { doc.addFileToVFS(f, JK[k]); doc.addFont(f, k === 'xbold' ? 'JakartaX' : 'Jakarta', k === 'xbold' ? 'normal' : k); }
+  return true;
+}
+const setPdfFont = (doc, jk, b) => b === 'x' && jk ? doc.setFont('JakartaX', 'normal') : doc.setFont(jk ? 'Jakarta' : 'helvetica', b ? 'bold' : 'normal');
+// Sem a letra da app, a Helvetica do PDF só cobre Latin-1: trocar símbolos que não existem nela
+const pdfTJ = t => String(t ?? '').replace(/∥/g, '//').replace(/[✓✕]/g, '');
+const pdfT = t => JK ? pdfTJ(t) : String(t ?? '').replace(/≈\s?/g, '~').replace(/→/g, '->').replace(/≤\s?/g, '<= ').replace(/≥\s?/g, '>= ').replace(/−/g, '-').replace(/∥/g, '//').replace(/↔/g, '<->').replace(/[✓✕]/g, '').replace(/[^\x00-\xFF–—‘’“”•…]/g, '');
 function measurer() {
   const J = window.jspdf?.jsPDF;
   if (!J) return (t, sz, w) => Math.max(1, Math.ceil(String(t).length * sz * .52 / 72 / (w * .95)));
-  const d = new J({ unit: 'in' });
-  return (t, sz, w, b) => { d.setFont('helvetica', b ? 'bold' : 'normal'); d.setFontSize(sz); return Math.max(1, d.splitTextToSize(pdfT(t), w * .95).length); };
+  const d = new J({ unit: 'in' }), jk = useAppFont(d);
+  return (t, sz, w, b) => { setPdfFont(d, jk, b); d.setFontSize(sz); return Math.max(1, d.splitTextToSize(pdfT(t), w * .95).length); };
 }
 const lhIn = sz => sz / 72 * 1.22;
 
@@ -1465,12 +1483,12 @@ const photoCaption = (id, mode) => `Foto ${slotNum(id)} · ${slotOf(id).t.replac
 const fileBase = (s, o) => `ProsthoPlan - ${((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '')}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}`;
 // Logótipo «Prostho | Plan.»: a barra laranja entre as duas palavras evoca a linha média; o ponto final é laranja.
 let _wmDoc = null;
-const textWidthIn = (t, sz) => { const J = window.jspdf?.jsPDF; if (!J) return t.length * sz / 72 * .62; _wmDoc ||= new J({ unit: 'in' }); _wmDoc.setFont('helvetica', 'bold'); _wmDoc.setFontSize(sz); return _wmDoc.getTextWidth(t); };
+const textWidthIn = (t, sz, b = true) => { const J = window.jspdf?.jsPDF; if (!J) return t.length * sz / 72 * .62; if (!_wmDoc || (JK && !_wmDoc.jk)) { _wmDoc = new J({ unit: 'in' }); _wmDoc.jk = useAppFont(_wmDoc); } setPdfFont(_wmDoc, _wmDoc.jk, b); _wmDoc.setFontSize(sz); return _wmDoc.getTextWidth(pdfT(t)); };
 function drawWordmark(sf, x, y, sz) {
-  const em = sz / 72, w1 = textWidthIn('Prostho', sz) * (sf.wf || 1), gap = em * .17, bw = em * .08;
-  sf.text('Prostho', x, y, w1 + em, em * 1.3, { size: sz, bold: true });
-  sf.rect(x + w1 + gap, y + em * .16, bw, em * .78, { fill: DK.ACC });
-  sf.text([{ t: 'Plan', c: DK.WHITE }, { t: '.', c: DK.ACC }], x + w1 + 2 * gap + bw, y, em * 4, em * 1.3, { size: sz, bold: true });
+  const wt = sf.wm || true, em = sz / 72, w1 = textWidthIn('Prostho', sz, wt) * (sf.wf || 1), gap = em * .15, bw = em * .08;
+  sf.text('Prostho', x, y, w1 + em, em * 1.3, { size: sz, bold: wt });
+  sf.rect(x + w1 + gap, y + em * .16, bw, em * .76, { fill: DK.ACC });
+  sf.text([{ t: 'Plan', c: DK.WHITE }, { t: '.', c: DK.ACC }], x + w1 + 2 * gap + bw, y, em * 4, em * 1.3, { size: sz, bold: wt });
 }
 
 function drawPage(sf, pg, n, N, s, o, ctx) {
@@ -1531,7 +1549,7 @@ function pptxSurface() {
   const pres = new PptxGenJS(); pres.defineLayout({ name: 'LAB', width: DK.SW, height: DK.SH }); pres.layout = 'LAB';
   pres.defineSlideMaster({ title: 'PRETO', background: { color: '000000' } });
   let sl;
-  return { pres, wf: 1.05,
+  return { pres, wf: JK ? 1 : 1.05,
     page() { sl = pres.addSlide({ masterName: 'PRETO' }); },
     text(t, x, y, w, h, o = {}) {
       const base = { fontFace: DK.FONT, fontSize: o.size || 12, bold: !!o.bold, color: o.color || DK.WHITE };
@@ -1550,9 +1568,9 @@ function pptxSurface() {
 function pdfSurface() {
   const { jsPDF } = window.jspdf, doc = new jsPDF({ orientation: 'landscape', unit: 'in', format: [DK.SH, DK.SW], compress: true });
   const rgb = h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
-  const font = (sz, b) => { doc.setFont('helvetica', b ? 'bold' : 'normal'); doc.setFontSize(sz); };
+  const jk = useAppFont(doc), font = (sz, b) => { setPdfFont(doc, jk, b); doc.setFontSize(sz); };
   let first = true;
-  return { doc, tag: 'Comunicação clínica » laboratório',
+  return { doc, tag: jk ? null : 'Comunicação clínica » laboratório', wm: jk ? 'x' : true,
     page() { if (!first) doc.addPage([DK.SH, DK.SW], 'landscape'); first = false; doc.setFillColor(0, 0, 0); doc.rect(0, 0, DK.SW, DK.SH, 'F'); },
     text(t, x, y, w, h, o = {}) {
       const sz = o.size || 12, lh = lhIn(sz), asc = sz / 72 * .9;
@@ -1613,7 +1631,7 @@ async function exportPptx() {
   if (!window.PptxGenJS) { toast('Biblioteca de exportação não carregada — recarregue a página', 'bad'); return; }
   const s = sess(), o = S.settings.exp, btn = $('[data-act=pptx]'); if (btn) { btn.disabled = true; btn.textContent = 'A exportar…'; }
   try {
-    const pres = buildPres(s, o);
+    await loadFonts(); const pres = buildPres(s, o);
     if (await saveFile(await pres.write({ outputType: 'blob' }), fileBase(s, o) + '.pptx')) toast('PowerPoint exportado', 'ok');
   } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'bad'); }
   if (btn) { btn.disabled = false; btn.textContent = 'Exportar PowerPoint'; }
@@ -1622,7 +1640,7 @@ async function exportPdf() {
   if (!window.jspdf?.jsPDF) { toast('Biblioteca de PDF não carregada — recarregue a página', 'bad'); return; }
   const s = sess(), o = S.settings.exp, btn = $('[data-act=pdf]'); if (btn) { btn.disabled = true; btn.textContent = 'A exportar…'; }
   try {
-    const doc = buildPdf(s, o);
+    await loadFonts(); const doc = buildPdf(s, o);
     if (await saveFile(doc.output('blob'), fileBase(s, o) + '.pdf')) toast('PDF exportado', 'ok');
   } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'bad'); }
   if (btn) { btn.disabled = false; btn.textContent = 'Exportar PDF'; }
@@ -1754,6 +1772,7 @@ function route() {
   try { if (!window.LAB_CFG?.artifact && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch { /* sem cache offline */ }
   try { navigator.storage?.persist?.().catch(() => {}); } catch { /* armazenamento não persistente */ }
   route();
+  loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, checklist, deckPages, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, checklist, deckPages, loadFonts, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
