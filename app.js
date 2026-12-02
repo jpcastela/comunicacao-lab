@@ -1352,13 +1352,14 @@ function renderConsForm() {
       <input type="number" inputmode="decimal" step="0.5" data-dvo="mm" placeholder="mm" value="${esc(s.dvo.mm || '')}" style="flex:1;min-width:80px"></div><div class="small muted" data-dvotxt style="margin-top:4px"></div>`;
     else w = `<div class="fw"><textarea data-cons="${f}" rows="${f === 'notas' ? 3 : 1}"></textarea><button class="reset" data-reset="${f}" title="Repor proposta" hidden>↺</button></div>` +
       (f === 'notas' ? `<div class="chips" id="phrases"></div>` : '');
-    if (f === 'suporte') w += `<label class="chk"><input type="checkbox" data-opt-sup ${s.opt?.suporte ? 'checked' : ''}> Incluir nas guidelines para o técnico <small class="muted">(opcional)</small></label>`;
+    if (f === 'suporte') return `<div class="lb">${l}<small>critério opcional</small></div><div class="optbox ${s.opt?.suporte ? 'on' : ''}" id="optSup">
+      <label class="chk"><input type="checkbox" data-opt-sup ${s.opt?.suporte ? 'checked' : ''}> <span>Incluir o <b>suporte labial</b> nas guidelines para o técnico</span></label>${w}</div>`;
     return `<div class="lb">${l}${f === 'notas' ? '<small>frases rápidas abaixo</small>' : ''}</div><div>${w}</div>`;
   }).join('');
   $('[data-dvo=mode]', el).value = s.dvo.mode || '';
   for (const inp of $$('[data-dvo]', el)) inp.addEventListener('input', () => { s.dvo[inp.dataset.dvo] = inp.value; save(); updateConsValues(); });
   $('[data-cor]', el).addEventListener('input', e => { s.cor = e.target.value; save(); });
-  $('[data-opt-sup]', el).addEventListener('change', e => { (s.opt ||= {}).suporte = e.target.checked; save(); });
+  $('[data-opt-sup]', el).addEventListener('change', e => { (s.opt ||= {}).suporte = e.target.checked; $('#optSup').classList.toggle('on', e.target.checked); save(); });
   for (const ta of $$('[data-cons]', el)) ta.addEventListener('input', () => { const f = ta.dataset.cons; s.manual[f] = true; s.cons[f] = ta.value; save(); $(`[data-reset=${f}]`).hidden = f === 'notas'; });
   renderPhrases(); updateConsValues();
 }
