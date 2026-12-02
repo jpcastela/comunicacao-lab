@@ -1414,7 +1414,7 @@ function photoPlan(s, o) {
   return out;
 }
 
-// Checklist: uma linha por cada parâmetro analisado (estéticos e funcionais), com medido, referência e indicação.
+// Guidelines: uma linha por cada parâmetro analisado (estéticos e funcionais), com medido, referência e indicação.
 function checklist(s) {
   const rows = findings(s), v = composeCons(s, rows), lbl = Object.fromEntries(CONS.map(([f, l]) => [f, l])), first = {}, est = [], func = [];
   const over = f => s.manual[f] || (f === 'dvo' && s.dvo?.mode);
@@ -1508,8 +1508,8 @@ function drawPage(sf, pg, n, N, s, o, ctx) {
     footer();
     sf.text(`Exportado em ${new Date().toLocaleDateString('pt-PT')}`, SW / 2 - 2, SH - .53, 4, .25, { size: 9, color: DK.DIM, align: 'center' });
   } else if (pg.kind === 'check') {
-    chrome('Checklist para o técnico');
-    sf.text(`Checklist para o técnico${pg.cont ? ' (continuação)' : ''}`, M, 1.12, SW - 2 * M, .5, { size: 26, bold: true });
+    chrome('Guidelines para o técnico');
+    sf.text(`Guidelines para o técnico${pg.cont ? ' (continuação)' : ''}`, M, 1.12, SW - 2 * M, .5, { size: 26, bold: true });
     sf.text('Todos os parâmetros estéticos e funcionais analisados, com o valor medido, a referência e a indicação. A laranja: alterar. Assinale cada linha ao verificar.', M, 1.66, SW - 2 * M, .3, { size: 11, color: DK.GREY });
     for (const [k, t] of [['crit', 'PARÂMETRO'], ['med', 'MEDIDO'], ['ref', 'REFERÊNCIA'], ['ind', 'INDICAÇÃO']]) sf.text(t, CK[k][0], 2.1, CK[k][1], .25, { size: 8.5, bold: true, color: DK.DIM });
     if (!pg.blocks.length) sf.text('Sem parâmetros analisados.', M, CK.top + .2, 8, .4, { size: 13, color: DK.GREY });
@@ -1603,7 +1603,7 @@ function renderExportar() {
       const d = document.createElement('div'); d.className = 'sl';
       if (it.kind === 'photo') { const c = renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
       else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover"><span class="wm">lab<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
-      else d.innerHTML = `<div class="tx"><b>Checklist${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div${b.it.change ? ' style="color:#ff8a5c"' : ''}>☐ ${esc(b.it.crit)}</div>`).join('')}</div>`;
+      else d.innerHTML = `<div class="tx"><b>Guidelines${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div${b.it.change ? ' style="color:#ff8a5c"' : ''}>☐ ${esc(b.it.crit)}</div>`).join('')}</div>`;
       d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
     });
   };
