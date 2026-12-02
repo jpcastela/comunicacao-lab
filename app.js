@@ -1463,7 +1463,7 @@ const slidePlan = (s, o) => deckPages(s, o);
 const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida' };
 const photoCaption = (id, mode) => `Foto ${slotNum(id)} · ${slotOf(id).t.replace('Face — ', '').replace(/^./, c => c.toUpperCase())}${PHOTO_CAP[mode] ? ` — ${PHOTO_CAP[mode]}` : ''}`;
 const fileBase = (s, o) => `ProsthoPlan - ${((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '')}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}`;
-const wordmark = c => [{ t: 'Prostho', c: DK.WHITE }, { t: 'Plan', c: c || DK.ACC }];
+const wordmark = c => [{ t: 'ProsthoPlan', c: DK.WHITE }, { t: '.', c: c || DK.ACC }];
 
 function drawPage(sf, pg, n, N, s, o, ctx) {
   const { SW, SH, M } = DK;
@@ -1594,7 +1594,7 @@ function renderExportar() {
     pages.forEach((it, n) => {
       const d = document.createElement('div'); d.className = 'sl';
       if (it.kind === 'photo') { const c = renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
-      else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover"><span class="wm">Prostho<i>Plan</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
+      else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover"><span class="wm">ProsthoPlan<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
       else d.innerHTML = `<div class="tx"><b>Guidelines${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div>• <u><b style="display:inline;font-size:inherit">${esc(b.it.l)}:</b></u> <span${b.it.change ? ' style="color:#ff8a5c"' : ''}>${esc(b.it.v)}</span></div>`).join('')}</div>`;
       d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
     });
