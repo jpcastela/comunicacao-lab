@@ -1414,61 +1414,33 @@ function photoPlan(s, o) {
   return out;
 }
 
-// Guidelines: uma linha por cada parâmetro analisado (estéticos e funcionais), com medido, referência e indicação.
+// Guidelines: os itens da ficha de comunicação com o laboratório (cor, forma, largura, bordo, margem, DVO, linha média,
+// corredor bucal, plano oclusal e suporte labial), com a indicação final de cada um; depois a oclusão e as notas, se existirem.
+const GL_ITEMS = [['cor', 'Cor'], ['forma', 'Forma Dentes'], ['largura', 'Largura Dentes'], ['bordo', 'Posição Bordo Incisal IC'], ['margem', 'Posição Margem Cervical IC'],
+  ['dvo', 'DVO'], ['linhaMedia', 'Linha média'], ['corredor', 'Corredor Bucal'], ['plano', 'Plano Oclusal'], ['suporte', 'Suporte Labial']];
 function checklist(s) {
-  const rows = findings(s), v = composeCons(s, rows), lbl = Object.fromEntries(CONS.map(([f, l]) => [f, l])), first = {}, est = [], func = [];
-  const over = f => s.manual[f] || (f === 'dvo' && s.dvo?.mode);
-  const indOf = r => {
-    if (over(r.field)) {
-      if (first[r.field]) return { ind: `ver «${first[r.field]}»`, change: false, dim: true };
-      first[r.field] = r.crit; const t = (v[r.field] || '').trim() || 'Manter';
-      return { ind: cap(t), change: !/^manter\b/i.test(t) };
-    }
-    if (r.prop && decision(s, r) !== 'ignore') { const t = decidedText(s, r); if (t) return { ind: cap(t), change: true }; }
-    return { ind: 'Manter', change: false };
-  };
-  const cor = (v.cor || '').trim();
-  est.push({ crit: 'Cor', measured: '', ref: '', ind: cor || 'não indicada', change: false, span: true, dim: !cor });
-  for (const r of rows) {
-    if (r.todo) continue;
-    (r.key === 'dvo' ? func : est).push({ crit: r.crit, measured: r.measured || '—', ref: r.refShort || '', status: statusOf(r), ...indOf(r) });
+  const v = composeCons(s), items = [], func = [];
+  for (const [f, l] of GL_ITEMS) {
+    const t = (v[f] || '').trim();
+    if (f === 'cor') items.push({ l, v: t || 'não indicada', change: false, strong: !!t, dim: !t });
+    else items.push({ l, v: cap(t) || 'Manter', change: !!t && !/^manter\b/i.test(t) });
   }
-  for (const [f, l] of CONS) { // indicação escrita à mão num campo sem nenhum critério medido
-    if (f === 'cor' || f === 'notas' || first[f] || !over(f)) continue;
-    const t = (v[f] || '').trim(); if (!t) continue;
-    (f === 'dvo' ? func : est).push({ crit: l, measured: '—', ref: '', ind: cap(t), change: !/^manter\b/i.test(t) });
-  }
-  const fu = s.func || {}, art = [];
-  if (parseNum(fu.incl) != null) art.push(`inclinação condilar ${String(fu.incl).replace('.', ',')}°`);
-  if (parseNum(fu.bennett) != null) art.push(`ângulo de Bennett ${String(fu.bennett).replace('.', ',')}°`);
-  const fx = (crit, val, none) => func.push({ crit, measured: '', ref: '', ind: val || none, change: false, span: true, dim: !val });
-  fx('Esquema oclusal', fu.esquema, 'não indicado');
-  fx('Guia anterior', fu.guia, 'não indicada');
-  fx('Articulador', art.join(', '), 'não indicado');
-  fx('Bruxismo', fu.brux ? 'Paciente bruxómano' : '', 'não referido');
-  return { est, func, notes: (v.notas || '').split('\n').map(x => x.trim()).filter(Boolean) };
+  for (const [l, t] of funcLines(s)) func.push({ l: l || 'Bruxismo', v: t, change: false });
+  return { items, func, notes: (v.notas || '').split('\n').map(x => x.trim()).filter(Boolean) };
 }
-
-const CK = (() => { const x = DK.M + .42, R = DK.SW - DK.M; return { box: .2, crit: [x, 2.85], med: [x + 3.0, 3.2], ref: [x + 6.35, 2.45], ind: [x + 8.95, R - (x + 8.95)], R, top: 2.42, max: DK.SH - .8 }; })();
-function rowHeight(it, meas) {
-  const L = [meas(it.crit, 11, CK.crit[1], true)];
-  if (it.span) L.push(meas(it.ind, 11, CK.R - CK.med[0], it.change));
-  else L.push(meas(it.measured, 11, CK.med[1]), meas(it.ref, 10, CK.ref[1]), meas(it.ind, 11, CK.ind[1], it.change));
-  return Math.max(...L) * lhIn(11) + .2;
-}
+const GL = { x: DK.M + .38, R: DK.SW - DK.M, size: 18, top: 1.95, max: DK.SH - .8 };
+const itemHeight = (it, meas) => meas(`${it.l}: ${it.v}`, GL.size, GL.R - GL.x, true) * lhIn(GL.size) + .2;
 function deckPages(s, o, meas = measurer()) {
   const pages = [{ kind: 'cover' }], ck = checklist(s), blocks = [];
-  const sec = t => blocks.push({ type: 'sec', t, h: .52 });
-  if (ck.est.length) { sec('CRITÉRIOS ESTÉTICOS'); ck.est.forEach(it => blocks.push({ type: 'row', it, h: rowHeight(it, meas) })); }
-  if (ck.func.length) { sec('CRITÉRIOS FUNCIONAIS'); ck.func.forEach(it => blocks.push({ type: 'row', it, h: rowHeight(it, meas) })); }
-  if (ck.notes.length) { sec('NOTAS PARA O TÉCNICO'); ck.notes.forEach(t => blocks.push({ type: 'note', t, h: meas('•  ' + t, 11, CK.R - CK.crit[0]) * lhIn(11) + .12 })); }
+  ck.items.forEach(it => blocks.push({ type: 'item', it, h: itemHeight(it, meas) }));
+  if (ck.func.length) { blocks.push({ type: 'sec', t: 'OCLUSÃO', h: .62 }); ck.func.forEach(it => blocks.push({ type: 'item', it, h: itemHeight(it, meas) })); }
+  if (ck.notes.length) { blocks.push({ type: 'sec', t: 'NOTAS', h: .62 }); ck.notes.forEach(t => blocks.push({ type: 'note', t, h: meas(t, GL.size, GL.R - GL.x) * lhIn(GL.size) + .2 })); }
   let cur = null, y = 0;
   blocks.forEach((b, i) => {
     const need = b.h + (b.type === 'sec' && blocks[i + 1] ? blocks[i + 1].h : 0);
-    if (!cur || y + need > CK.max) { cur = { kind: 'check', blocks: [], cont: !!cur }; pages.push(cur); y = CK.top; }
+    if (!cur || y + need > GL.max) { cur = { kind: 'check', blocks: [], cont: !!cur }; pages.push(cur); y = GL.top; }
     cur.blocks.push({ ...b, y }); y += b.h;
   });
-  if (!cur) pages.push({ kind: 'check', blocks: [], cont: false });
   return pages.concat(photoPlan(s, o));
 }
 const slidePlan = (s, o) => deckPages(s, o);
@@ -1510,23 +1482,14 @@ function drawPage(sf, pg, n, N, s, o, ctx) {
   } else if (pg.kind === 'check') {
     chrome('Guidelines para o técnico');
     sf.text(`Guidelines para o técnico${pg.cont ? ' (continuação)' : ''}`, M, 1.12, SW - 2 * M, .5, { size: 26, bold: true });
-    sf.text('Todos os parâmetros estéticos e funcionais analisados, com o valor medido, a referência e a indicação. A laranja: alterar. Assinale cada linha ao verificar.', M, 1.66, SW - 2 * M, .3, { size: 11, color: DK.GREY });
-    for (const [k, t] of [['crit', 'PARÂMETRO'], ['med', 'MEDIDO'], ['ref', 'REFERÊNCIA'], ['ind', 'INDICAÇÃO']]) sf.text(t, CK[k][0], 2.1, CK[k][1], .25, { size: 8.5, bold: true, color: DK.DIM });
-    if (!pg.blocks.length) sf.text('Sem parâmetros analisados.', M, CK.top + .2, 8, .4, { size: 13, color: DK.GREY });
+    sf.text('A laranja: alterações pedidas.', M, 1.68, SW - 2 * M, .3, { size: 11, color: DK.GREY });
     for (const b of pg.blocks) {
-      if (b.type === 'sec') { sf.text(b.t, M, b.y + .14, 8, .3, { size: 11, bold: true, color: DK.ACC }); sf.line(M, b.y + .46, CK.R, b.y + .46, DK.RULE, .75); continue; }
-      const y = b.y + .1;
-      if (b.type === 'note') { sf.text(`•  ${b.t}`, CK.crit[0], y - .04, CK.R - CK.crit[0], b.h, { size: 11, color: DK.SOFT }); continue; }
-      const it = b.it, ic = it.change ? DK.ACC2 : it.dim ? DK.DIM : DK.SOFT;
-      sf.rect(M + .02, y + .02, CK.box, CK.box, { line: it.change ? DK.ACC : '8A8A92', lw: 1 });
-      sf.text(it.crit, CK.crit[0], y, CK.crit[1], b.h, { size: 11, bold: true });
-      if (it.span) sf.text(it.ind, CK.med[0], y, CK.R - CK.med[0], b.h, { size: 11, color: ic, bold: it.change });
-      else {
-        sf.text(it.measured, CK.med[0], y, CK.med[1], b.h, { size: 11, color: DK.SOFT });
-        sf.text(it.ref, CK.ref[0], y + .01, CK.ref[1], b.h, { size: 10, color: DK.GREY });
-        sf.text(it.ind, CK.ind[0], y, CK.ind[1], b.h, { size: 11, color: ic, bold: it.change });
-      }
-      sf.line(M, b.y + b.h, CK.R, b.y + b.h, DK.RULE, .5);
+      if (b.type === 'sec') { sf.text(b.t, M, b.y + .2, 8, .3, { size: 12, bold: true, color: DK.ACC }); continue; }
+      const y = b.y + .08;
+      sf.text('•', M + .08, y, .3, b.h, { size: GL.size, color: DK.WHITE });
+      if (b.type === 'note') { sf.text(b.t, GL.x, y, GL.R - GL.x, b.h, { size: GL.size }); continue; }
+      const it = b.it;
+      sf.item(`${it.l}:`, it.v, GL.x, y, GL.R - GL.x, b.h, { size: GL.size, color: it.change ? DK.ACC2 : it.dim ? DK.DIM : DK.WHITE, bold: it.change || it.strong });
     }
   } else {
     chrome(photoCaption(pg.slot, pg.mode));
@@ -1555,6 +1518,10 @@ function pptxSurface() {
     rect(x, y, w, h, o = {}) { sl.addShape(pres.ShapeType.rect, { x, y, w, h, fill: o.fill ? { color: o.fill } : { type: 'none' }, line: o.line ? { color: o.line, width: o.lw || 1 } : { type: 'none' } }); },
     line(x1, y1, x2, y2, col, pt) { sl.addShape(pres.ShapeType.line, { x: x1, y: y1, w: x2 - x1, h: y2 - y1, line: { color: col, width: pt } }); },
     image(data, x, y, w, h, alt) { sl.addImage({ data, x, y, w, h, altText: alt }); },
+    item(label, val, x, y, w, h, o = {}) {
+      sl.addText([{ text: label, options: { bold: true, underline: { style: 'sng' }, color: DK.WHITE } }, { text: ' ' + val, options: { bold: !!o.bold, color: o.color || DK.WHITE } }],
+        { x, y, w, h, fontFace: DK.FONT, fontSize: o.size || 12, valign: 'top', margin: 0, isTextBox: true });
+    },
   };
 }
 function pdfSurface() {
@@ -1578,6 +1545,16 @@ function pdfSurface() {
     },
     line(x1, y1, x2, y2, col, pt) { doc.setDrawColor(...rgb(col)); doc.setLineWidth(pt / 72); doc.line(x1, y1, x2, y2); },
     image(data, x, y, w, h) { doc.addImage(data, 'JPEG', x, y, w, h, undefined, 'FAST'); },
+    item(label, val, x, y, w, h, o = {}) { // rótulo a negrito sublinhado + valor, com quebra de linha
+      const sz = o.size || 12, lh = lhIn(sz), asc = sz / 72 * .9, L = pdfT(label), V = pdfT(val);
+      font(sz, true); doc.setTextColor(255, 255, 255); doc.text(L, x, y + asc);
+      const lw = doc.getTextWidth(L), sp = doc.getTextWidth(' ');
+      doc.setDrawColor(255, 255, 255); doc.setLineWidth(sz / 72 / 14); doc.line(x, y + asc + sz / 72 * .12, x + lw, y + asc + sz / 72 * .12);
+      font(sz, o.bold); doc.setTextColor(...rgb(o.color || DK.WHITE));
+      const first = doc.splitTextToSize(V, Math.max(.5, (w - lw - sp) * .95))[0] || '', rest = V.slice(first.length).trim();
+      doc.text(first, x + lw + sp, y + asc);
+      if (rest) doc.splitTextToSize(rest, w * .95).forEach((ln, i) => doc.text(ln, x, y + asc + (i + 1) * lh));
+    },
   };
 }
 function buildPres(s, o) { const sf = pptxSurface(); renderDeck(sf, s, o); return sf.pres; }
@@ -1603,7 +1580,7 @@ function renderExportar() {
       const d = document.createElement('div'); d.className = 'sl';
       if (it.kind === 'photo') { const c = renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
       else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover"><span class="wm">lab<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
-      else d.innerHTML = `<div class="tx"><b>Guidelines${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div${b.it.change ? ' style="color:#ff8a5c"' : ''}>☐ ${esc(b.it.crit)}</div>`).join('')}</div>`;
+      else d.innerHTML = `<div class="tx"><b>Guidelines${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div>• <u><b style="display:inline;font-size:inherit">${esc(b.it.l)}:</b></u> <span${b.it.change ? ' style="color:#ff8a5c"' : ''}>${esc(b.it.v)}</span></div>`).join('')}</div>`;
       d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
     });
   };
