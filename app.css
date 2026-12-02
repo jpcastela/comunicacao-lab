@@ -309,3 +309,4 @@ dialog::backdrop { background:rgba(0,0,0,.7); }
 .optbox.on { border-style:solid; border-color:var(--accent); }
 .optbox .chk { min-height:38px; }
 .optbox:not(.on) .fw { opacity:.45; }
+.brand .w .mid, .sl .tx .wm .mid { display:inline-block; width:.08em; height:.78em; margin:0 .15em; background:var(--accent); border-radius:.03em; vertical-align:-.04em; }

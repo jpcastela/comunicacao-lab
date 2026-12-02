@@ -1463,7 +1463,15 @@ const slidePlan = (s, o) => deckPages(s, o);
 const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida' };
 const photoCaption = (id, mode) => `Foto ${slotNum(id)} · ${slotOf(id).t.replace('Face — ', '').replace(/^./, c => c.toUpperCase())}${PHOTO_CAP[mode] ? ` — ${PHOTO_CAP[mode]}` : ''}`;
 const fileBase = (s, o) => `ProsthoPlan - ${((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '')}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}`;
-const wordmark = c => [{ t: 'ProsthoPlan', c: DK.WHITE }, { t: '.', c: c || DK.ACC }];
+// Logótipo «Prostho | Plan.»: a barra laranja entre as duas palavras evoca a linha média; o ponto final é laranja.
+let _wmDoc = null;
+const textWidthIn = (t, sz) => { const J = window.jspdf?.jsPDF; if (!J) return t.length * sz / 72 * .62; _wmDoc ||= new J({ unit: 'in' }); _wmDoc.setFont('helvetica', 'bold'); _wmDoc.setFontSize(sz); return _wmDoc.getTextWidth(t); };
+function drawWordmark(sf, x, y, sz) {
+  const em = sz / 72, w1 = textWidthIn('Prostho', sz) * (sf.wf || 1), gap = em * .17, bw = em * .08;
+  sf.text('Prostho', x, y, w1 + em, em * 1.3, { size: sz, bold: true });
+  sf.rect(x + w1 + gap, y + em * .16, bw, em * .78, { fill: DK.ACC });
+  sf.text([{ t: 'Plan', c: DK.WHITE }, { t: '.', c: DK.ACC }], x + w1 + 2 * gap + bw, y, em * 4, em * 1.3, { size: sz, bold: true });
+}
 
 function drawPage(sf, pg, n, N, s, o, ctx) {
   const { SW, SH, M } = DK;
@@ -1474,7 +1482,7 @@ function drawPage(sf, pg, n, N, s, o, ctx) {
     sf.text(`${n} / ${N}`, SW - M - 2, SH - .53, 2, .25, { size: 9, color: DK.DIM, align: 'right' });
   };
   const chrome = cap => {
-    sf.text(wordmark(), M, .3, 3, .45, { size: 22, bold: true });
+    drawWordmark(sf, M, .3, 22);
     sf.text(cap, M + 3.1, .4, SW - 2 * M - 3.1, .3, { size: 12, color: DK.GREY, align: 'right' });
     sf.line(M, .9, SW - M, .9, DK.RULE, .75); sf.rect(M, .885, .9, .035, { fill: DK.ACC });
     footer();
@@ -1482,7 +1490,7 @@ function drawPage(sf, pg, n, N, s, o, ctx) {
   if (pg.kind === 'cover') {
     const c = coverLines(s, o);
     sf.rect(0, 0, .16, SH, { fill: DK.ACC });
-    sf.text(wordmark(), M + .15, 1.2, SW - 2 * M, 1.2, { size: 72, bold: true });
+    drawWordmark(sf, M + .15, 1.2, 72);
     sf.text(sf.tag || DK.TAG, M + .2, 2.55, 9, .4, { size: 17, color: DK.GREY });
     sf.text('PEDIDO AO LABORATÓRIO', M + .2, 3.85, 9, .3, { size: 12, bold: true, color: DK.ACC });
     sf.text(`Paciente: ${c.name || ''}`, M + .2, 4.2, SW - 2 * M - .2, .75, { size: 36, bold: true });
@@ -1523,7 +1531,7 @@ function pptxSurface() {
   const pres = new PptxGenJS(); pres.defineLayout({ name: 'LAB', width: DK.SW, height: DK.SH }); pres.layout = 'LAB';
   pres.defineSlideMaster({ title: 'PRETO', background: { color: '000000' } });
   let sl;
-  return { pres,
+  return { pres, wf: 1.05,
     page() { sl = pres.addSlide({ masterName: 'PRETO' }); },
     text(t, x, y, w, h, o = {}) {
       const base = { fontFace: DK.FONT, fontSize: o.size || 12, bold: !!o.bold, color: o.color || DK.WHITE };
@@ -1594,7 +1602,7 @@ function renderExportar() {
     pages.forEach((it, n) => {
       const d = document.createElement('div'); d.className = 'sl';
       if (it.kind === 'photo') { const c = renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
-      else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover"><span class="wm">ProsthoPlan<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
+      else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover"><span class="wm">Prostho<span class="mid"></span>Plan<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
       else d.innerHTML = `<div class="tx"><b>Guidelines${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div>• <u><b style="display:inline;font-size:inherit">${esc(b.it.l)}:</b></u> <span${b.it.change ? ' style="color:#ff8a5c"' : ''}>${esc(b.it.v)}</span></div>`).join('')}</div>`;
       d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
     });
