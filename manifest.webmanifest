@@ -1,6 +1,6 @@
 {
-  "name": "Comunicação Lab",
-  "short_name": "Lab",
+  "name": "ProsthoPlan",
+  "short_name": "ProsthoPlan",
   "description": "Análise fotográfica e comunicação com o laboratório de prótese",
   "start_url": "./",
   "scope": "./",

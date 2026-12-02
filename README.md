@@ -1,4 +1,4 @@
-# Comunicação Lab
+# ProsthoPlan
 
 Aplicação web para planear casos de reabilitação oral com o técnico de prótese: organiza as fotografias do protocolo, deteta automaticamente a linha bipupilar e a linha média facial, guia a marcação dos pontos dentários, propõe os critérios a modificar com referências da literatura e exporta a comunicação para PowerPoint.
 
