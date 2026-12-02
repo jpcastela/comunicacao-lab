@@ -92,12 +92,12 @@ const BRUX_DEF = { incl: '25', bennett: '20' }; // articulador para bruxómanos 
 const DEFAULT_PHRASES = ['Peço vídeo validação sff', 'Utilizar valores de inclinação condilar e ângulo de Bennett no articulador para bruxómanos'];
 
 const RULES = {
-  lmMm: [2, 'Linha média: desvio (mm)'], lmDeg: [5, 'Linha média: inclinação (°)'], plDeg: [3, 'Plano oclusal: inclinação (°)'],
+  lmMm: [1.5, 'Linha média: desvio (mm)'], lmDeg: [0, 'Linha média: inclinação (°)'], plDeg: [1, 'Plano oclusal: inclinação (°)'],
   cbMax: [15, 'Corredor bucal total máximo (%)'], cbMin: [0, 'Corredor bucal total mínimo (%) — preferência clínica'],
-  restTol: [1, 'Exposição em repouso: tolerância ao alvo (mm)'], ging: [3, 'Exposição gengival no sorriso (mm)'],
+  restTol: [1, 'Exposição em repouso: tolerância ao alvo (mm)'], ging: [0, 'Exposição gengival no sorriso (mm)'],
   whMin: [75, 'IC largura/altura mínima (%)'], whMax: [85, 'IC largura/altura máxima (%)'],
   lcMin: [60, 'Lateral/central mínimo (%)'], lcMax: [75, 'Lateral/central máximo (%)'],
-  symW: [2, 'Assimetria de largura 11/21 (mm)'], symZ: [1, 'Desnível de margens 11/21 (mm) — critério clínico'], symI: [1, 'Desnível de bordos 11/21 (mm) — critério clínico'],
+  symW: [0, 'Assimetria de largura 11/21 (mm)'], symZ: [0, 'Desnível de margens 11/21 (mm) — critério clínico'], symI: [0, 'Desnível de bordos 11/21 (mm) — critério clínico'],
   nlMin: [90, 'Ângulo nasolabial mínimo (°)'], nlMax: [110, 'Ângulo nasolabial máximo (°)'], eTol: [2, 'Linha E: tolerância (mm) — critério clínico'],
   terTol: [10, 'Terços faciais: diferença tolerada (%) — critério clínico'],
 };
@@ -112,6 +112,9 @@ const sess = () => S.c.sessions[S.c.si];
 const bk = (sid, slot, cid = S.c.id) => `${cid}|${sid}|${slot}`;
 const imgOf = (s, slot) => S.imgs.get(bk(s.id, slot));
 const rule = k => { const v = parseNum(S.settings.rules[k]); return v ?? RULES[k][0]; };
+// Limiar 0 = tolerância zero: qualquer diferença visível (acima da precisão mostrada, 0,05) gera proposta, sem dividir por zero.
+const over = (v, t) => t > 0 ? v >= t : v > 0.05;
+const ratio = (v, t) => t > 0 ? v / t : (v > 0.05 ? 2 : 0);
 
 // ================= armazenamento local (IndexedDB) =================
 const DB = {
@@ -453,17 +456,17 @@ function findings(s, info = S.c.info) {
     'Limiares de perceção por leigos: desvio ≥ 2 mm e inclinação ≥ 5° (Silva et al. 2013); a inclinação é menos tolerada do que o desvio paralelo (Kokich et al. 1999).',
     'desvio ≥ 2 mm; inclinação ≥ 5°', pick('lm'), (m, ap) => {
       const parts = [];
-      if (m.lmMm != null && Math.abs(m.lmMm) >= rule('lmMm')) parts.push(`deslocar ${mmS(m.lmMm, ap)} para o ${Q(m.lmPx < 0)}`);
-      if (Math.abs(m.lmDeg) >= rule('lmDeg')) parts.push(`endireitar (inclinada ${fmt(Math.abs(m.lmDeg))}°)`);
+      if (m.lmMm != null && over(Math.abs(m.lmMm), rule('lmMm'))) parts.push(`deslocar ${mmS(m.lmMm, ap)} para o ${Q(m.lmPx < 0)}`);
+      if (over(Math.abs(m.lmDeg), rule('lmDeg'))) parts.push(`endireitar (inclinada ${fmt(Math.abs(m.lmDeg))}°)`);
       return { measured: `${m.lmMm == null ? 'desvio sem escala' : Math.abs(m.lmMm) < .05 ? 'sem desvio' : mmS(m.lmMm, ap) + ' para o ' + Q(m.lmPx > 0)}; inclinação ${fmt(Math.abs(m.lmDeg))}°`,
-        prop: parts.join('; '), sev: Math.max(m.lmMm == null ? 0 : Math.abs(m.lmMm) / rule('lmMm'), Math.abs(m.lmDeg) / rule('lmDeg')) };
+        prop: parts.join('; '), sev: Math.max(m.lmMm == null ? 0 : ratio(Math.abs(m.lmMm), rule('lmMm')), ratio(Math.abs(m.lmDeg), rule('lmDeg'))) };
     });
 
   add('pl', 'Plano oclusal', 'plano', 'Inclinação até 2° é aceite; a partir de ≈ 3° é percetível por leigos (Silva et al. 2013).', 'inclinação ≥ 3°', pick('pl'), (m, ap) => {
     const low = Q(m.plDeg > 0), high = Q(m.plDeg <= 0);
     return { measured: `${fmt(Math.abs(m.plDeg))}° em relação à bipupilar` + (Math.abs(m.plDeg) >= .05 ? `, descai para o ${low}` : ''),
-      prop: Math.abs(m.plDeg) >= rule('plDeg') ? `nivelar: subir no ${low} e/ou descer no ${high} (inclinado ${fmt(Math.abs(m.plDeg))}° para o ${low}${m.plMm != null ? `; ${mmS(m.plMm, ap)} entre caninos` : ''})` : '',
-      sev: Math.abs(m.plDeg) / rule('plDeg') };
+      prop: over(Math.abs(m.plDeg), rule('plDeg')) ? `nivelar: subir no ${low} e/ou descer no ${high} (inclinado ${fmt(Math.abs(m.plDeg))}° para o ${low}${m.plMm != null ? `; ${mmS(m.plMm, ap)} entre caninos` : ''})` : '',
+      sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
   });
 
   add('cb', 'Corredor bucal', 'corredor', 'Corredores mínimos são preferidos por leigos (Moore et al. 2005); acima de ≈ 15% o sorriso é avaliado como menos atrativo. Não há limite inferior definido na literatura.',
@@ -471,7 +474,7 @@ function findings(s, info = S.c.info) {
       const pct = `${fmt(m.cbR, 0)}% no 1Q + ${fmt(m.cbL, 0)}% no 2Q`, asym = Math.abs(m.cbR - m.cbL) >= 3; let prop = '';
       if (m.cbT > rule('cbMax')) prop = 'alargar arcada' + (asym ? ` (sobretudo no ${Q(m.cbL > m.cbR)})` : '') + ` para reduzir o corredor: ${fmt(m.cbT, 0)}% → ≤ ${rule('cbMax')}%`;
       else if (rule('cbMin') > 0 && m.cbT < rule('cbMin')) prop = 'estreitar arcada' + (asym ? ` (sobretudo no ${Q(m.cbL < m.cbR)})` : '') + ` para aumentar o corredor: ${fmt(m.cbT, 0)}% → ≥ ${rule('cbMin')}%`;
-      return { measured: `${fmt(m.cbT, 0)}% da largura do sorriso (${pct})`, prop, sev: Math.max(m.cbT / rule('cbMax'), rule('cbMin') > 0 ? rule('cbMin') / Math.max(.1, m.cbT) : 0) };
+      return { measured: `${fmt(m.cbT, 0)}% da largura do sorriso (${pct})`, prop, sev: Math.max(ratio(m.cbT, rule('cbMax')), rule('cbMin') > 0 ? rule('cbMin') / Math.max(.1, m.cbT) : 0) };
     });
 
   const tg = restTarget(info);
@@ -482,8 +485,8 @@ function findings(s, info = S.c.info) {
       if (!tg) return { measured: `${ap}${fmt(m.restMm)} mm (sem alvo: indique sexo e idade)` };
       const d = tg.v - m.restMm;
       return { measured: `${ap}${fmt(m.restMm)} mm (alvo ${fmt(tg.v)} mm)`,
-        prop: Math.abs(d) >= rule('restTol') ? `${d > 0 ? 'alongar' : 'encurtar'} ${mmS(d, ap)} (exposição em repouso: ${ap}${fmt(m.restMm)} → ${fmt(tg.v)} mm)` : '',
-        sev: Math.abs(d) / rule('restTol') };
+        prop: over(Math.abs(d), rule('restTol')) ? `${d > 0 ? 'alongar' : 'encurtar'} ${mmS(d, ap)} (exposição em repouso: ${ap}${fmt(m.restMm)} → ${fmt(tg.v)} mm)` : '',
+        sev: ratio(Math.abs(d), rule('restTol')) };
     });
 
   add('smile', 'Exposição no sorriso', 'margem', 'O sorriso médio expõe 75–100% da coroa do IC (Tjan et al. 1984); exposição gengival de 3 mm é avaliada como pouco atrativa (Kokich et al. 2006). Se o zénite estiver coberto pelo lábio, não há gengiva visível e a margem cervical / transição fica escondida no sorriso máximo; a percentagem da coroa usa a altura do 11 medida na foto com afastadores.',
@@ -494,8 +497,8 @@ function findings(s, info = S.c.info) {
       }
       const g = m.gingMm, cls = g > 0 || (g == null && m.expoPct >= 100) ? 'sorriso alto' : m.expoPct >= 75 ? 'sorriso médio' : 'sorriso baixo';
       return { measured: (g > 0 ? `gengiva ${mmS(g, ap)}` : `${fmt(m.expoPct ?? 0, 0)}% da coroa do IC`) + ` — ${cls}`,
-        prop: g != null && g >= rule('ging') ? `rever margem cervical / transição: ${mmS(g, ap)} de gengiva visível no sorriso máximo (limite ${fmt(rule('ging'), 0)} mm)` : '',
-        sev: g == null ? 0 : g / rule('ging') };
+        prop: g != null && over(g, rule('ging')) ? `rever margem cervical / transição: ${mmS(g, ap)} de gengiva visível no sorriso máximo (limite ${fmt(rule('ging'), 0)} mm)` : '',
+        sev: g == null ? 0 : ratio(g, rule('ging')) };
     });
 
   const teeth = get('afast', 'teeth');
@@ -516,16 +519,16 @@ function findings(s, info = S.c.info) {
     });
   add('symW', 'Simetria de largura 11/21', 'largura', 'Uma diferença de 2 mm na largura de um IC é detetada por dentistas e leigos (Kokich et al. 2006).', 'diferença < 2 mm', teeth, (m, ap) => ({
     measured: m.dW == null ? 'sem escala' : `11: ${ap}${fmt(m.w11)} mm · 21: ${ap}${fmt(m.w21)} mm`,
-    prop: m.dW != null && Math.abs(m.dW) >= rule('symW') ? `igualar largura de 11 e 21 (${m.dW > 0 ? '11' : '21'} tem mais ${mmS(m.dW, ap)})` : '',
-    sev: m.dW == null ? 0 : Math.abs(m.dW) / rule('symW') }));
+    prop: m.dW != null && over(Math.abs(m.dW), rule('symW')) ? `igualar largura de 11 e 21 (${m.dW > 0 ? '11' : '21'} tem mais ${mmS(m.dW, ap)})` : '',
+    sev: m.dW == null ? 0 : ratio(Math.abs(m.dW), rule('symW')) }));
   add('symZ', 'Margens cervicais 11/21', 'margem', 'Assimetrias de comprimento coronário são detetadas primeiro por ortodontistas (Kokich et al. 2006); o limiar de 1 mm é um critério clínico, ajustável.', 'desnível < 1 mm', teeth, (m, ap) => ({
     measured: m.dZ == null ? 'sem escala' : Math.abs(m.dZ) < .05 ? 'niveladas' : `desnível ${mmS(m.dZ, ap)} (${m.dZ > 0 ? '21' : '11'} mais apical)`,
-    prop: m.dZ != null && Math.abs(m.dZ) >= rule('symZ') ? `nivelar margens de 11 e 21 (${m.dZ > 0 ? '21' : '11'} está ${mmS(m.dZ, ap)} mais apical)` : '',
-    sev: m.dZ == null ? 0 : Math.abs(m.dZ) / rule('symZ') }));
+    prop: m.dZ != null && over(Math.abs(m.dZ), rule('symZ')) ? `nivelar margens de 11 e 21 (${m.dZ > 0 ? '21' : '11'} está ${mmS(m.dZ, ap)} mais apical)` : '',
+    sev: m.dZ == null ? 0 : ratio(Math.abs(m.dZ), rule('symZ')) }));
   add('symI', 'Bordos incisais 11/21', 'bordo', 'O limiar de 1 mm é um critério clínico, ajustável (cf. Kokich et al. 2006).', 'desnível < 1 mm', teeth, (m, ap) => ({
     measured: m.dI == null ? 'sem escala' : Math.abs(m.dI) < .05 ? 'nivelados' : `desnível ${mmS(m.dI, ap)} (${m.dI > 0 ? '11' : '21'} mais longo)`,
-    prop: m.dI != null && Math.abs(m.dI) >= rule('symI') ? `nivelar bordos de 11 e 21 (${m.dI > 0 ? '11' : '21'} está ${mmS(m.dI, ap)} mais longo)` : '',
-    sev: m.dI == null ? 0 : Math.abs(m.dI) / rule('symI') }));
+    prop: m.dI != null && over(Math.abs(m.dI), rule('symI')) ? `nivelar bordos de 11 e 21 (${m.dI > 0 ? '11' : '21'} está ${mmS(m.dI, ap)} mais longo)` : '',
+    sev: m.dI == null ? 0 : ratio(Math.abs(m.dI), rule('symI')) }));
 
   add('prof', 'Suporte labial (perfil)', 'suporte',
     'Ângulo nasolabial: referência 102° (Legan & Burstone 1980), intervalo clínico habitual 90–110°. Linha E de Ricketts: lábio superior ≈ 4 mm e inferior ≈ 2 mm atrás da linha (adulto caucasiano). Sem calibração, a escala é transferida da foto 1 (valores em mm aproximados).',
@@ -540,7 +543,7 @@ function findings(s, info = S.c.info) {
       return { measured: `nasolabial ${fmt(m.nl, 0)}°; lábio sup. ${eStr(m.ls)} da linha E${m.li != null ? ` (inf. ${eStr(m.li)})` : ''}`,
         prop: up > 0 ? `aumentar suporte do lábio superior: vestibularizar anteriores e/ou aumentar flange vestibular (${why.join('; ')})`
           : up < 0 ? `reduzir suporte do lábio superior: palatinizar anteriores e/ou reduzir flange vestibular (${why.join('; ')})` : why.length ? `avaliar suporte labial (indicadores divergentes: ${why.join('; ')})` : '',
-        sev: Math.max(rangeSev(m.nl, lo, hi), m.ls == null ? 0 : Math.abs(m.ls + 4) / t) };
+        sev: Math.max(rangeSev(m.nl, lo, hi), m.ls == null ? 0 : ratio(Math.abs(m.ls + 4), t)) };
     });
 
   const rp = s.photos.rep;
@@ -550,8 +553,8 @@ function findings(s, info = S.c.info) {
   if (!dvo.todo) {
     const r = rp.thirds.low / rp.thirds.mid, d = (r - 1) * 100;
     dvo.measured = `terço inferior = ${fmt(r * 100, 0)}% do terço médio`;
-    dvo.sev = Math.abs(d) / rule('terTol');
-    if (Math.abs(d) >= rule('terTol')) dvo.prop = d < 0 ? `avaliar aumento (terço inferior = ${fmt(r * 100, 0)}% do médio)` : `avaliar redução (terço inferior = ${fmt(r * 100, 0)}% do médio)`;
+    dvo.sev = ratio(Math.abs(d), rule('terTol'));
+    if (over(Math.abs(d), rule('terTol'))) dvo.prop = d < 0 ? `avaliar aumento (terço inferior = ${fmt(r * 100, 0)}% do médio)` : `avaliar redução (terço inferior = ${fmt(r * 100, 0)}% do médio)`;
   }
   rows.push(dvo);
   return rows;
@@ -1324,7 +1327,7 @@ function renderProposta() {
       <label class="fld"><span>Ângulo de Bennett (°) <small class="muted">predefinido ${BRUX_DEF.bennett}°</small></span><input type="number" inputmode="decimal" data-func="bennett" value="${esc(f.bennett || '')}"></label></div></div></div>
     <div class="card"><h2>Considerações para o técnico <small>preenchidas a partir da proposta; pode editar</small></h2><div class="cons" id="consForm"></div></div>
     <details class="card"><summary>Limiares usados nas propostas</summary><div class="grid" id="rulesF"></div>
-      <p class="small muted">Por defeito são limiares de perceção publicados; pode apertá-los para a app propor correções mais cedo. A proposta é um apoio à decisão e deve ser sempre validada clinicamente.</p>
+      <p class="small muted">Por defeito são os critérios clínicos definidos para a ProsthoPlan, mais exigentes do que os limiares de perceção publicados (indicados em cada critério); 0 significa tolerância zero. Pode ajustá-los. A proposta é um apoio à decisão e deve ser sempre validada clinicamente.</p>
       <button data-act="resetRules">Repor valores por defeito</button></details>
     <div class="next"><button data-go="marcar">‹ Marcação</button><button class="primary" data-go="exportar">Continuar para exportar ›</button></div>`;
   $('[data-func=esquema]', el).value = f.esquema || '';
