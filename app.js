@@ -85,6 +85,7 @@ const INFO_FIELDS = [['paciente', 'Paciente'], ['codigo', 'Código do paciente',
 const CONS = [['cor', 'Cor', ''], ['forma', 'Forma dos dentes', 'Manter'], ['largura', 'Largura dos dentes', 'Manter'], ['bordo', 'Bordo incisal (IC)', 'Manter'], ['margem', 'Margem cervical (IC)', 'Manter'], ['dvo', 'DVO', 'Manter'], ['linhaMedia', 'Linha média', ''], ['corredor', 'Corredor bucal', ''], ['plano', 'Plano oclusal', ''], ['suporte', 'Suporte labial', ''], ['notas', 'Notas', '']];
 const VITA = ['BL1', 'BL2', 'BL3', 'BL4', 'A1', 'A2', 'A3', 'A3.5', 'A4', 'B1', 'B2', 'B3', 'B4', 'C1', 'C2', 'C3', 'C4', 'D2', 'D3', 'D4'];
 const ESQUEMAS = ['Proteção mútua (guia canina)', 'Função de grupo', 'Oclusão balanceada bilateral', 'Manter atual'];
+const BRUX_DEF = { incl: '25', bennett: '20' }; // articulador para bruxómanos (editáveis)
 const DEFAULT_PHRASES = ['Peço vídeo validação sff', 'Utilizar valores de inclinação condilar e ângulo de Bennett no articulador para bruxómanos'];
 
 const RULES = {
@@ -150,7 +151,7 @@ const saveSettings = () => DB.put('settings', 'main', strip(S.settings)).catch(c
 
 function newSession(n, prev) {
   return { id: uid(), name: `Prova ${n}`, date: today(), photos: {}, decisions: {}, cons: {}, manual: {},
-    cor: prev?.cor || '', dvo: { mode: '', mm: '' }, func: { ...(prev?.func || {}) } };
+    cor: prev?.cor || '', dvo: { mode: '', mm: '' }, func: { ...(prev?.func || {}) }, opt: { ...(prev?.opt || {}) } };
 }
 function newCase() { return { id: uid(), created: Date.now(), updated: Date.now(), info: { sexo: '', idade: '', alvo: '' }, sessions: [newSession(1)], si: 0 }; }
 async function loadSessionImgs(s, c = S.c) {
@@ -573,13 +574,15 @@ function composeCons(s, rows = findings(s)) {
   return out;
 }
 function funcLines(s) {
-  const f = s.func || {}, L = [], art = [];
+  const f = s.func || {}, L = [];
   if (f.esquema) L.push(['Esquema oclusal', f.esquema]);
   if (f.guia) L.push(['Guia anterior', f.guia]);
-  if (parseNum(f.incl) != null) art.push(`inclinação condilar ${String(f.incl).replace('.', ',')}°`);
-  if (parseNum(f.bennett) != null) art.push(`ângulo de Bennett ${String(f.bennett).replace('.', ',')}°`);
-  if (art.length) L.push(['Articulador', art.join(', ')]);
-  if (f.brux) L.push(['', 'Paciente bruxómano']);
+  if (f.brux) { // critério opcional: só aparece se assinalado
+    const art = [];
+    if (parseNum(f.incl) != null) art.push(`inclinação condilar ${String(f.incl).replace('.', ',')}°`);
+    if (parseNum(f.bennett) != null) art.push(`ângulo de Bennett ${String(f.bennett).replace('.', ',')}°`);
+    L.push(['Paciente bruxómano', art.length ? `valores no articulador: ${art.join(', ')}` : 'Sim']);
+  }
   return L;
 }
 
@@ -807,7 +810,7 @@ async function openCase(id, step = 'caso', hist = 'push') {
   S.c = c; S.imgs.clear(); S.cmp = null; ED.slot = null;
   for (const s of c.sessions) {
     for (const id of Object.keys(s.photos)) if (!slotOf(id)) { delete s.photos[id]; DB.del('blobs', bk(s.id, id, c.id)).catch(() => {}); } // posições retiradas do protocolo
-    s.decisions ||= {}; s.cons ||= {}; s.manual ||= {}; s.func ||= {}; s.dvo ||= { mode: '', mm: '' }; }
+    s.decisions ||= {}; s.cons ||= {}; s.manual ||= {}; s.func ||= {}; s.opt ||= {}; s.dvo ||= { mode: '', mm: '' }; }
   await loadSessionImgs(sess());
   $('#home').hidden = true; $('#casePage').hidden = false; $('#saveState').textContent = 'Guardado ✓';
   go(STEPS.some(x => x[0] === step) || step === 'comparar' ? step : 'caso', hist);
@@ -1289,16 +1292,24 @@ function renderProposta() {
     <div class="card"><h2>Funcional <small>não medido em fotografia</small></h2><div class="grid">
       <label class="fld"><span>Esquema oclusal</span><select data-func="esquema"><option value="">—</option>${ESQUEMAS.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>
       <label class="fld"><span>Guia anterior</span><input type="text" data-func="guia" value="${esc(f.guia || '')}" placeholder="ex.: manter guia atual"></label>
-      <label class="fld"><span>Inclinação condilar (°)</span><input type="number" inputmode="decimal" data-func="incl" value="${esc(f.incl || '')}"></label>
-      <label class="fld"><span>Ângulo de Bennett (°)</span><input type="number" inputmode="decimal" data-func="bennett" value="${esc(f.bennett || '')}"></label>
-      <label class="chk"><input type="checkbox" data-func="brux" ${f.brux ? 'checked' : ''}> Paciente bruxómano</label></div></div>
+      <label class="chk"><input type="checkbox" data-func="brux" ${f.brux ? 'checked' : ''}> Paciente bruxómano <small class="muted">(opcional)</small></label>
+      <div class="grid brux" id="bruxVals" ${f.brux ? '' : 'hidden'}>
+      <label class="fld"><span>Inclinação condilar (°) <small class="muted">predefinido ${BRUX_DEF.incl}°</small></span><input type="number" inputmode="decimal" data-func="incl" value="${esc(f.incl || '')}"></label>
+      <label class="fld"><span>Ângulo de Bennett (°) <small class="muted">predefinido ${BRUX_DEF.bennett}°</small></span><input type="number" inputmode="decimal" data-func="bennett" value="${esc(f.bennett || '')}"></label></div></div></div>
     <div class="card"><h2>Considerações para o técnico <small>preenchidas a partir da proposta; pode editar</small></h2><div class="cons" id="consForm"></div></div>
     <details class="card"><summary>Limiares usados nas propostas</summary><div class="grid" id="rulesF"></div>
       <p class="small muted">Por defeito são limiares de perceção publicados; pode apertá-los para a app propor correções mais cedo. A proposta é um apoio à decisão e deve ser sempre validada clinicamente.</p>
       <button data-act="resetRules">Repor valores por defeito</button></details>
     <div class="next"><button data-go="marcar">‹ Marcação</button><button class="primary" data-go="exportar">Continuar para exportar ›</button></div>`;
   $('[data-func=esquema]', el).value = f.esquema || '';
-  for (const inp of $$('[data-func]', el)) inp.addEventListener(inp.type === 'checkbox' ? 'change' : 'input', () => { f[inp.dataset.func] = inp.type === 'checkbox' ? inp.checked : inp.value; save(); });
+  for (const inp of $$('[data-func]', el)) inp.addEventListener(inp.type === 'checkbox' ? 'change' : 'input', () => {
+    f[inp.dataset.func] = inp.type === 'checkbox' ? inp.checked : inp.value;
+    if (inp.dataset.func === 'brux') { // ao assinalar, preencher os valores predefinidos (que o utilizador pode alterar)
+      if (f.brux) for (const k of ['incl', 'bennett']) if (parseNum(f[k]) == null) { f[k] = BRUX_DEF[k]; $(`[data-func=${k}]`, el).value = BRUX_DEF[k]; }
+      $('#bruxVals').hidden = !f.brux;
+    }
+    save();
+  });
   $('#rulesF').innerHTML = Object.entries(RULES).map(([k, [, l]]) => `<label class="fld"><span>${esc(l)}</span><input type="number" inputmode="decimal" step="0.5" data-rule="${k}" value="${rule(k)}"></label>`).join('');
   for (const inp of $$('[data-rule]', el)) inp.addEventListener('input', () => { S.settings.rules[inp.dataset.rule] = inp.value; saveSettings(); refreshProposta(); });
   renderConsForm(); refreshProposta();
@@ -1341,11 +1352,13 @@ function renderConsForm() {
       <input type="number" inputmode="decimal" step="0.5" data-dvo="mm" placeholder="mm" value="${esc(s.dvo.mm || '')}" style="flex:1;min-width:80px"></div><div class="small muted" data-dvotxt style="margin-top:4px"></div>`;
     else w = `<div class="fw"><textarea data-cons="${f}" rows="${f === 'notas' ? 3 : 1}"></textarea><button class="reset" data-reset="${f}" title="Repor proposta" hidden>↺</button></div>` +
       (f === 'notas' ? `<div class="chips" id="phrases"></div>` : '');
+    if (f === 'suporte') w += `<label class="chk"><input type="checkbox" data-opt-sup ${s.opt?.suporte ? 'checked' : ''}> Incluir nas guidelines para o técnico <small class="muted">(opcional)</small></label>`;
     return `<div class="lb">${l}${f === 'notas' ? '<small>frases rápidas abaixo</small>' : ''}</div><div>${w}</div>`;
   }).join('');
   $('[data-dvo=mode]', el).value = s.dvo.mode || '';
   for (const inp of $$('[data-dvo]', el)) inp.addEventListener('input', () => { s.dvo[inp.dataset.dvo] = inp.value; save(); updateConsValues(); });
   $('[data-cor]', el).addEventListener('input', e => { s.cor = e.target.value; save(); });
+  $('[data-opt-sup]', el).addEventListener('change', e => { (s.opt ||= {}).suporte = e.target.checked; save(); });
   for (const ta of $$('[data-cons]', el)) ta.addEventListener('input', () => { const f = ta.dataset.cons; s.manual[f] = true; s.cons[f] = ta.value; save(); $(`[data-reset=${f}]`).hidden = f === 'notas'; });
   renderPhrases(); updateConsValues();
 }
@@ -1421,11 +1434,12 @@ const GL_ITEMS = [['cor', 'Cor'], ['forma', 'Forma Dentes'], ['largura', 'Largur
 function checklist(s) {
   const v = composeCons(s), items = [], func = [];
   for (const [f, l] of GL_ITEMS) {
+    if (f === 'suporte' && !s.opt?.suporte) continue; // critério opcional
     const t = (v[f] || '').trim();
     if (f === 'cor') items.push({ l, v: t || 'não indicada', change: false, strong: !!t, dim: !t });
     else items.push({ l, v: cap(t) || 'Manter', change: !!t && !/^manter\b/i.test(t) });
   }
-  for (const [l, t] of funcLines(s)) func.push({ l: l || 'Bruxismo', v: t, change: false });
+  for (const [l, t] of funcLines(s)) func.push({ l, v: t, change: false });
   return { items, func, notes: (v.notas || '').split('\n').map(x => x.trim()).filter(Boolean) };
 }
 const GL = { x: DK.M + .38, R: DK.SW - DK.M, size: 18, top: 1.95, max: DK.SH - .8 };

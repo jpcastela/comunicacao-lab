@@ -304,3 +304,4 @@ dialog::backdrop { background:rgba(0,0,0,.7); }
 .sl .tx.cover { border-left:4px solid var(--accent); }
 .sl .tx .wm { display:block; font-weight:800; font-size:20px; letter-spacing:-.04em; line-height:1; margin-bottom:6px; }
 .sl .tx .wm i { font-style:normal; color:var(--accent); }
+.grid.brux { grid-column:1/-1; }
