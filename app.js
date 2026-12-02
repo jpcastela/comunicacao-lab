@@ -32,8 +32,11 @@ const SLOTS = [
   { id: 'pSorD', t: 'Perfil direito — sorriso', profile: true, exp: 'perfilD' },
   { id: 'pSorE', t: 'Perfil esquerdo — sorriso', profile: true, exp: 'perfilE' },
 ];
-const slotOf = id => SLOTS.find(s => s.id === id);
-const slotNum = id => SLOTS.findIndex(s => s.id === id) + 1;
+// Fotos adicionais (fora do protocolo): guardadas com id «x_…», mostradas e exportadas depois das 12 do protocolo.
+const isExtra = id => /^x_/.test(id);
+const extraIds = (s = sess()) => Object.keys(s.photos).filter(isExtra).sort((a, b) => (s.photos[a].added || 0) - (s.photos[b].added || 0) || a.localeCompare(b));
+const slotOf = id => SLOTS.find(s => s.id === id) || (isExtra(id) ? { id, t: 'Foto adicional', extra: true } : undefined);
+const slotNum = id => isExtra(id) ? SLOTS.length + extraIds().indexOf(id) + 1 : SLOTS.findIndex(s => s.id === id) + 1;
 const CAT_LBL = { fechada: 'face de boca fechada', semi: 'face em repouso / boca semiaberta', sorriso: 'face a sorrir', afast: 'face com afastadores', perfilD: 'perfil direito', perfilE: 'perfil esquerdo' };
 
 // grupos de pontos: need = pontos que o utilizador marca (guiado); auto = colocados pela deteção facial
@@ -737,7 +740,7 @@ const STEPS = [['caso', 'Caso'], ['fotos', 'Fotos'], ['marcar', 'Marcação'], [
 function stepStatus(id) {
   const s = sess();
   if (id === 'caso') return S.c.info.paciente || S.c.info.codigo ? '✓' : '';
-  if (id === 'fotos') return `${Object.keys(s.photos).length}/${SLOTS.length}`;
+  if (id === 'fotos') { const n = SLOTS.filter(o => s.photos[o.id]).length, x = extraIds(s).length; return `${n}/${SLOTS.length}${x ? ` +${x}` : ''}`; }
   if (id === 'marcar') { const av = SLOTS.filter(o => o.groups && s.photos[o.id]); return av.length ? `${av.filter(o => needKeys(o).every(k => s.photos[o.id].moved?.[k])).length}/${av.length}` : ''; }
   if (id === 'proposta') { const n = findings(s).filter(r => statusOf(r) === 'bad').length; return n ? `${n} a corrigir` : ''; }
   return '';
@@ -889,7 +892,7 @@ function qualityOf(p, slot) {
     }
   }
   if (p.cat && slot.exp && p.cat !== slot.exp) q.push(['warn', `Não parece ser «${slot.t}» (parece ${CAT_LBL[p.cat]})`]);
-  if (p.cat && !slot.exp) q.push(['warn', `Parece uma foto de ${CAT_LBL[p.cat]}`]);
+  if (p.cat && !slot.exp && !slot.extra) q.push(['warn', `Parece uma foto de ${CAT_LBL[p.cat]}`]);
   return q;
 }
 function renderSlots() {
@@ -926,6 +929,28 @@ function renderSlots() {
     };
     el.append(d);
   });
+  const xs = extraIds(s);
+  const hx = document.createElement('div'); hx.className = 'slots-h';
+  hx.innerHTML = `<b>Fotos adicionais</b> <span class="small muted">fora do protocolo; também entram no ficheiro exportado</span>`;
+  el.append(hx);
+  xs.forEach(id => {
+    const p = s.photos[id], d = document.createElement('div'); d.className = 'slot'; d.dataset.slot = id; d.draggable = !coarse;
+    const th = document.createElement('div'); th.className = 'th';
+    const cv = renderPhoto(s, id, 'plain', { maxW: 380 });
+    if (cv) th.append(cv); else th.innerHTML = '<div class="plus"><b>+</b>imagem em falta</div>';
+    const cp = document.createElement('div'); cp.className = 'cp';
+    cp.innerHTML = `<div><span class="muted">${slotNum(id)}.</span> Foto adicional</div><div class="d">${esc(p.name || '')}</div>`;
+    d.append(th, cp); d.onclick = () => photoSheet(id);
+    d.ondragstart = e => e.dataTransfer.setData('text/slot', id);
+    el.append(d);
+  });
+  const add = document.createElement('div'); add.className = 'slot';
+  add.innerHTML = `<div class="th"><div class="plus"><b>+</b>adicionar</div></div><div class="cp"><div>Outra foto</div><div class="d">qualquer foto que queira enviar ao técnico</div></div>`;
+  add.onclick = () => pickFor('x_' + uid());
+  add.ondragover = e => { e.preventDefault(); add.classList.add('over'); };
+  add.ondragleave = () => add.classList.remove('over');
+  add.ondrop = async e => { e.preventDefault(); e.stopPropagation(); add.classList.remove('over'); if (!e.dataTransfer.getData('text/slot') && e.dataTransfer.files.length) for (const f of e.dataTransfer.files) await addFiles([f], 'x_' + uid()); };
+  el.append(add);
   $('#qsum').innerHTML = nWarn ? `<p class="small warn-t">⚠ ${nWarn} foto${nWarn > 1 ? 's têm' : ' tem'} avisos de qualidade — toque na foto para ver o detalhe.</p>` : '';
 }
 let pickTarget = null;
@@ -961,7 +986,7 @@ function initPhotoForSlot(p, slot, A, bmp) {
 }
 async function place(s, slotId, r) {
   const slot = slotOf(slotId);
-  const p = { name: r.name, W: r.W, H: r.H, sharp: r.sharp, cat: r.cat, how: r.how || 'manual', feat: r.A?.feat || null, det: r.A ? 'ok' : (landmarker ? 'fail' : 'none'), rot: 0, pts: null, moved: {}, calOn: false, calMm: 8.5, open: r.A?.open ?? 0 };
+  const p = { added: Date.now(), name: r.name, W: r.W, H: r.H, sharp: r.sharp, cat: r.cat, how: r.how || 'manual', feat: r.A?.feat || null, det: r.A ? 'ok' : (landmarker ? 'fail' : 'none'), rot: 0, pts: null, moved: {}, calOn: false, calMm: 8.5, open: r.A?.open ?? 0 };
   initPhotoForSlot(p, slot, slot.face ? r.A : null, r.bmp);
   s.photos[slotId] = p; S.imgs.set(bk(s.id, slotId), r.bmp);
   await DB.put('blobs', bk(s.id, slotId), r.blob);
@@ -983,8 +1008,8 @@ async function addFiles(fileList, target = null) {
   const plan = assign(recs, s);
   for (const [id, r] of plan.out) await place(s, id, r);
   if (proc) proc.hidden = true;
-  const nA = plan.out.filter(x => x[1].how === 'auto').length, nO = plan.out.length - nA;
-  toast([nA && `${nA} reconhecida${nA > 1 ? 's' : ''} automaticamente`, nO && `${nO} colocada${nO > 1 ? 's' : ''} pela ordem do nome`, plan.left && `${plan.left} ficaram por colocar (já há foto desse tipo)`].filter(Boolean).join(' · '), plan.left ? 'bad' : 'ok');
+  const nA = plan.out.filter(x => x[1].how === 'auto').length, nX = plan.out.filter(x => x[1].how === 'extra').length, nO = plan.out.length - nA - nX;
+  toast([nA && `${nA} reconhecida${nA > 1 ? 's' : ''} automaticamente`, nO && `${nO} colocada${nO > 1 ? 's' : ''} pela ordem do nome`, nX && `${nX} em «Fotos adicionais»`].filter(Boolean).join(' · '), 'ok');
   afterPhotos();
 }
 function assign(recs, s) {
@@ -1002,7 +1027,8 @@ function assign(recs, s) {
   // fotos de face/perfil sem lugar livre do seu tipo ficam por colocar; as restantes seguem a ordem do nome
   const plain = SLOTS.filter(o => !o.face && !o.profile).map(o => o.id), other = SLOTS.filter(o => o.face || o.profile).map(o => o.id);
   for (const r of rest) { const pref = r.cat ? SLOTS.filter(o => o.exp === r.cat).map(o => o.id) : [...plain, ...other]; for (const id of pref) if (take(id, r, 'ordem')) break; }
-  return { out, left: recs.length - used.size };
+  for (const r of recs) if (!used.has(r)) { r.how = 'extra'; out.push(['x_' + uid(), r]); } // nada se perde: o que não cabe no protocolo fica em «Fotos adicionais»
+  return { out, left: 0 };
 }
 async function relocate(from, to) {
   const s = sess(), a = s.photos[from], b = s.photos[to];
@@ -1443,6 +1469,7 @@ function photoPlan(s, o) {
     else if (REF_SLOTS.includes(sl.id) && hasRef(p)) out.push({ kind: 'photo', slot: sl.id, mode: 'ref' });
     if (o.marks && o.sim && hasSim(p, sl, s)) out.push({ kind: 'photo', slot: sl.id, mode: 'sim' });
   }
+  for (const id of extraIds(s)) if (imgOf(s, id)) out.push({ kind: 'photo', slot: id, mode: 'plain' }); // todas as fotos submetidas
   return out;
 }
 
@@ -1479,7 +1506,7 @@ function deckPages(s, o, meas = measurer()) {
 const slidePlan = (s, o) => deckPages(s, o);
 
 const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida' };
-const photoCaption = (id, mode) => `Foto ${slotNum(id)} · ${slotOf(id).t.replace('Face — ', '').replace(/^./, c => c.toUpperCase())}${PHOTO_CAP[mode] ? ` — ${PHOTO_CAP[mode]}` : ''}`;
+const photoCaption = (id, mode) => isExtra(id) ? `Foto ${slotNum(id)} · Foto adicional` : `Foto ${slotNum(id)} · ${slotOf(id).t.replace('Face — ', '').replace(/^./, c => c.toUpperCase())}${PHOTO_CAP[mode] ? ` — ${PHOTO_CAP[mode]}` : ''}`;
 const fileBase = (s, o) => `ProsthoPlan - ${((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '')}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}`;
 // Logótipo «Prostho | Plan.»: a barra laranja entre as duas palavras evoca a linha média; o ponto final é laranja.
 let _wmDoc = null;
