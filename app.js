@@ -157,7 +157,7 @@ const saveSettings = () => DB.put('settings', 'main', strip(S.settings)).catch(c
 
 function newSession(n, prev) {
   return { id: uid(), name: `Prova ${n}`, date: today(), photos: {}, decisions: {}, cons: {}, manual: {},
-    cor: prev?.cor || '', dvo: { mode: '', mm: '' }, func: { ...(prev?.func || {}) }, opt: { ...(prev?.opt || {}) } };
+    cor: prev?.cor || '', dvo: { mode: '', mm: '' }, func: { ...(prev?.func || {}) }, opt: { ...(prev?.opt || {}) }, ref: { ...(prev?.ref || {}) } };
 }
 function newCase() { return { id: uid(), created: Date.now(), updated: Date.now(), info: { sexo: '', idade: '', alvo: '' }, sessions: [newSession(1)], si: 0 }; }
 async function loadSessionImgs(s, c = S.c) {
@@ -523,11 +523,21 @@ function findings(s, info = S.c.info) {
     sev: m.dW == null ? 0 : ratio(Math.abs(m.dW), rule('symW')) }));
   add('symZ', 'Margens cervicais 11/21', 'margem', 'Assimetrias de comprimento coronário são detetadas primeiro por ortodontistas (Kokich et al. 2006); o limiar de 1 mm é um critério clínico, ajustável.', 'desnível < 1 mm', teeth, (m, ap) => ({
     measured: m.dZ == null ? 'sem escala' : Math.abs(m.dZ) < .05 ? 'niveladas' : `desnível ${mmS(m.dZ, ap)} (${m.dZ > 0 ? '21' : '11'} mais apical)`,
-    prop: m.dZ != null && over(Math.abs(m.dZ), rule('symZ')) ? `nivelar margens de 11 e 21 (${m.dZ > 0 ? '21' : '11'} está ${mmS(m.dZ, ap)} mais apical)` : '',
+    prop: m.dZ != null && over(Math.abs(m.dZ), rule('symZ')) ? (() => {
+      const hi = m.dZ > 0 ? '21' : '11', R = s.ref?.symZ; // hi = dente com a margem mais apical; R = dente de referência escolhido
+      if (!R) return `nivelar margens de 11 e 21 (${hi} está ${mmS(m.dZ, ap)} mais apical)`;
+      const O = R === '11' ? '21' : '11';
+      return `levar a margem cervical do ${O} ${mmS(m.dZ, ap)} para ${O === hi ? 'coronal' : 'apical'} (referência: margem do ${R})`;
+    })() : '',
     sev: m.dZ == null ? 0 : ratio(Math.abs(m.dZ), rule('symZ')) }));
   add('symI', 'Bordos incisais 11/21', 'bordo', 'O limiar de 1 mm é um critério clínico, ajustável (cf. Kokich et al. 2006).', 'desnível < 1 mm', teeth, (m, ap) => ({
     measured: m.dI == null ? 'sem escala' : Math.abs(m.dI) < .05 ? 'nivelados' : `desnível ${mmS(m.dI, ap)} (${m.dI > 0 ? '11' : '21'} mais longo)`,
-    prop: m.dI != null && over(Math.abs(m.dI), rule('symI')) ? `nivelar bordos de 11 e 21 (${m.dI > 0 ? '11' : '21'} está ${mmS(m.dI, ap)} mais longo)` : '',
+    prop: m.dI != null && over(Math.abs(m.dI), rule('symI')) ? (() => {
+      const lg = m.dI > 0 ? '11' : '21', R = s.ref?.symI; // lg = dente mais longo; R = dente de referência escolhido
+      if (!R) return `nivelar bordos de 11 e 21 (${lg} está ${mmS(m.dI, ap)} mais longo)`;
+      const O = R === '11' ? '21' : '11';
+      return `${O === lg ? 'encurtar' : 'alongar'} o bordo incisal do ${O} ${mmS(m.dI, ap)} (referência: bordo do ${R})`;
+    })() : '',
     sev: m.dI == null ? 0 : ratio(Math.abs(m.dI), rule('symI')) }));
 
   add('prof', 'Suporte labial (perfil)', 'suporte',
@@ -816,7 +826,7 @@ async function openCase(id, step = 'caso', hist = 'push') {
   S.c = c; S.imgs.clear(); S.cmp = null; ED.slot = null;
   for (const s of c.sessions) {
     for (const id of Object.keys(s.photos)) if (!slotOf(id)) { delete s.photos[id]; DB.del('blobs', bk(s.id, id, c.id)).catch(() => {}); } // posições retiradas do protocolo
-    s.decisions ||= {}; s.cons ||= {}; s.manual ||= {}; s.func ||= {}; s.opt ||= {}; s.dvo ||= { mode: '', mm: '' }; }
+    s.decisions ||= {}; s.cons ||= {}; s.manual ||= {}; s.func ||= {}; s.opt ||= {}; s.ref ||= {}; s.dvo ||= { mode: '', mm: '' }; }
   await loadSessionImgs(sess());
   $('#home').hidden = true; $('#casePage').hidden = false; $('#saveState').textContent = 'Guardado ✓';
   go(STEPS.some(x => x[0] === step) || step === 'comparar' ? step : 'caso', hist);
@@ -1361,6 +1371,7 @@ function refreshProposta() {
     else {
       const mv = /^(?:≈\s?)?[-+−]?\d+(?:[.,]\d+)?\s?(?:mm|%|°)/.exec(r.measured || '');
       body = mv ? `<div class="ms"><span class="mv">${esc(mv[0])}</span><span class="muted">${esc(r.measured.slice(mv[0].length).replace(/^[\s;,:·]+/, ''))}</span></div>` : `<div class="ms"><span class="muted">Medido:</span> ${esc(r.measured)}</div>`;
+      if (r.prop && (r.key === 'symZ' || r.key === 'symI')) { const R = s.ref?.[r.key] || ''; body += `<div class="refsel"><span class="small muted">Dente de referência</span><div class="seg" data-reft="${r.key}">${[['', 'Nenhum'], ['11', '11'], ['21', '21']].map(([v, l]) => `<button data-v="${v}" class="${R === v ? 'on' : ''}" aria-pressed="${R === v}">${l}</button>`).join('')}</div></div>`; }
       if (r.prop) body += `<div class="seg" data-dec="${r.key}">${[['accept', 'Aceitar'], ['edit', 'Editar'], ['ignore', 'Ignorar']].map(([v, l]) => `<button data-v="${v}" class="${d === v ? 'on' : ''}">${l}</button>`).join('')}</div>` +
         (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>`);
       else body += st === 'warn' ? '<div class="small warn-t">Perto do limite — Manter (avaliar clinicamente)</div>' : '<div class="small ok-t">Dentro da referência — Manter</div>';
@@ -1730,7 +1741,7 @@ async function renderComparar() {
 
 // ================= eventos globais =================
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-go],[data-act],[data-mark],[data-key],[data-ed],[data-ref],[data-phrase],[data-dec] button,[data-open],[data-cmenu],[data-sopen],[data-sdel],[data-reset],[data-pf]');
+  const t = e.target.closest('[data-go],[data-act],[data-mark],[data-key],[data-ed],[data-ref],[data-phrase],[data-dec] button,[data-reft] button,[data-open],[data-cmenu],[data-sopen],[data-sdel],[data-reset],[data-pf]');
   if (!t) return;
   const d = t.dataset;
   if (d.cmenu) { e.stopPropagation(); return caseMenu(d.cmenu); }
@@ -1749,6 +1760,7 @@ document.addEventListener('click', async e => {
     if (phraseEdit) { S.settings.phrases.splice(i, 1); saveSettings(); renderPhrases(); return; }
     const cur = composeCons(s).notas; s.manual.notas = true; s.cons.notas = (cur ? cur.replace(/\s+$/, '') + '\n' : '') + S.settings.phrases[i]; save(); updateConsValues(); return;
   }
+  if (t.closest('[data-reft]')) { const key = t.closest('[data-reft]').dataset.reft, s = sess(); (s.ref ||= {})[key] = t.dataset.v; if (s.decisions[key]?.s === 'edit') delete s.decisions[key]; save(); refreshProposta(); return; }
   if (t.closest('[data-dec]')) { const key = t.closest('[data-dec]').dataset.dec, s = sess(), v = t.dataset.v, r = findings(s).find(x => x.key === key);
     s.decisions[key] = { s: v, t: s.decisions[key]?.t ?? cap(r?.prop || '') }; save(); refreshProposta(); return; }
   switch (d.act) {
