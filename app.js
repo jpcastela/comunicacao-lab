@@ -103,7 +103,7 @@ const MAX_SIDE = 2400;
 const CLS = { prof: 0.55, closedGap: 0.06, retrGap: 0.30, retrSmile: 0.45, semiJaw: 0.12, maxSmileW: 2.0, blur: 60, yawWarn: 0.12, backdrop: 0.8, minSide: 800 };
 
 // ================= estado =================
-const S = { c: null, step: 'caso', imgs: new Map(), settings: { rules: {}, phrases: [...DEFAULT_PHRASES], exp: { sim: true, summary: true, anon: false } }, cmp: null };
+const S = { c: null, step: 'caso', imgs: new Map(), settings: { rules: {}, phrases: [...DEFAULT_PHRASES], exp: { marks: false, sim: false, anon: false } }, cmp: null };
 const sess = () => S.c.sessions[S.c.si];
 const bk = (sid, slot, cid = S.c.id) => `${cid}|${sid}|${slot}`;
 const imgOf = (s, slot) => S.imgs.get(bk(s.id, slot));
@@ -704,7 +704,9 @@ function renderPhoto(s, id, mode = 'plain', o = {}) {
   drawLeveled(ctx, img, p, slot);
   if (o.anon && slot.face && p.pts?.E && p.icPx) { const D = toDisp(p.pts.E, p), w = p.icPx * 3.1, h = (p.irisPx || p.icPx / 3) * 1.9; ctx.fillStyle = '#000'; ctx.fillRect(D.x - w / 2, D.y - h / 2, w, h); }
   const lw = Math.max(2, p.W / 450) * (o.maxW && o.maxW < 500 ? 1.8 : 1);
-  if (mode !== 'plain' && p.pts) drawOverlay(ctx, p, slot, s, { lw, handles: false, sim: mode === 'sim' });
+  if (mode === 'ref') { // só as referências faciais: bipupilar e linha média facial
+    if (hasRef(p)) { const D = dispPts(p, slot); ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(-p.W, D.E.y); ctx.lineTo(2 * p.W, D.E.y); ctx.moveTo(D.F.x, -p.H); ctx.lineTo(D.F.x, 2 * p.H); ctx.stroke(); ctx.restore(); }
+  } else if (mode !== 'plain' && p.pts) drawOverlay(ctx, p, slot, s, { lw, handles: false, sim: mode === 'sim' });
   return c;
 }
 function teethSvg(hl) {
@@ -1367,17 +1369,6 @@ function missing(s, o) {
   if (!Object.keys(s.photos).length) m.push('Carregue pelo menos uma fotografia.');
   return m;
 }
-function slidePlan(s, o) {
-  const plan = [{ kind: 'cover' }, { kind: 'cons' }];
-  for (const sl of SLOTS) {
-    const p = s.photos[sl.id]; if (!p || !imgOf(s, sl.id)) continue;
-    plan.push({ kind: 'photo', slot: sl.id, mode: 'plain' });
-    if (sl.lines && (sl.face || groupOk(p, 'prof'))) plan.push({ kind: 'photo', slot: sl.id, mode: 'lines' });
-    if (o.sim && hasSim(p, sl, s)) plan.push({ kind: 'photo', slot: sl.id, mode: 'sim' });
-  }
-  if (o.summary) { const rows = findings(s).filter(r => !r.todo), n = Math.ceil(rows.length / 6); for (let i = 0; i < n; i++) plan.push({ kind: 'summary', rows: rows.slice(i * 6, i * 6 + 6), part: n > 1 ? `${i + 1}/${n}` : '' }); }
-  return plan;
-}
 function coverLines(s, o) {
   const i = S.c.info, name = o.anon ? i.codigo : i.paciente || i.codigo;
   const rows = INFO_FIELDS.filter(([k]) => !['paciente', 'codigo'].includes(k)).map(([k, l]) => [l, i[k] || '']);
@@ -1396,74 +1387,227 @@ function consGroups(s) {
   other.push(...funcLines(s).map(([l, t]) => [l || 'Atenção', t]));
   return { change, keep, other, notes: (v.notas || '').split('\n').map(x => x.trim()).filter(Boolean) };
 }
-const PHOTO_CAP = { plain: '', lines: 'linhas de referência', sim: 'simulação da posição pretendida' };
+// Diapositivos e PDF partilham o mesmo desenho (4:3, fundo preto, marca «lab.»): deckPages() pagina, drawPage() desenha numa
+// «superfície» que pode ser o PowerPoint (PptxGenJS) ou o PDF (jsPDF). Unidades em polegadas, tamanhos de letra em pontos.
+const DK = { SW: 14.222, SH: 10.667, M: .55, ACC: 'FF4F12', ACC2: 'FF6A33', WHITE: 'FFFFFF', SOFT: 'DDDDE2', GREY: '9A9AA2', DIM: '6E6E76', RULE: '2E2E34', FONT: 'Helvetica Neue', TAG: 'Comunicação clínica → laboratório' };
+const REF_SLOTS = ['sorA', 'afast']; // sorriso máximo e afastadores: sempre em duplicado (sem linhas / bipupilar + linha média facial)
+const hasRef = p => !!(p?.pts?.E && p?.pts?.F);
+// Helvetica do PDF só cobre Latin-1: trocar símbolos que não existem nela
+const pdfT = t => String(t ?? '').replace(/≈\s?/g, '~').replace(/→/g, '->').replace(/≤\s?/g, '<= ').replace(/≥\s?/g, '>= ').replace(/−/g, '-').replace(/∥/g, '//').replace(/↔/g, '<->').replace(/[✓✕]/g, '').replace(/[^\x00-\xFF–—‘’“”•…]/g, '');
+function measurer() {
+  const J = window.jspdf?.jsPDF;
+  if (!J) return (t, sz, w) => Math.max(1, Math.ceil(String(t).length * sz * .52 / 72 / (w * .95)));
+  const d = new J({ unit: 'in' });
+  return (t, sz, w, b) => { d.setFont('helvetica', b ? 'bold' : 'normal'); d.setFontSize(sz); return Math.max(1, d.splitTextToSize(pdfT(t), w * .95).length); };
+}
+const lhIn = sz => sz / 72 * 1.22;
+
+function photoPlan(s, o) {
+  const out = [];
+  for (const sl of SLOTS) {
+    const p = s.photos[sl.id]; if (!p || !imgOf(s, sl.id)) continue;
+    out.push({ kind: 'photo', slot: sl.id, mode: 'plain' });
+    if (o.marks && sl.lines && (sl.face || groupOk(p, 'prof'))) out.push({ kind: 'photo', slot: sl.id, mode: 'lines' });
+    else if (REF_SLOTS.includes(sl.id) && hasRef(p)) out.push({ kind: 'photo', slot: sl.id, mode: 'ref' });
+    if (o.marks && o.sim && hasSim(p, sl, s)) out.push({ kind: 'photo', slot: sl.id, mode: 'sim' });
+  }
+  return out;
+}
+
+// Checklist: uma linha por cada parâmetro analisado (estéticos e funcionais), com medido, referência e indicação.
+function checklist(s) {
+  const rows = findings(s), v = composeCons(s, rows), lbl = Object.fromEntries(CONS.map(([f, l]) => [f, l])), first = {}, est = [], func = [];
+  const over = f => s.manual[f] || (f === 'dvo' && s.dvo?.mode);
+  const indOf = r => {
+    if (over(r.field)) {
+      if (first[r.field]) return { ind: `ver «${first[r.field]}»`, change: false, dim: true };
+      first[r.field] = r.crit; const t = (v[r.field] || '').trim() || 'Manter';
+      return { ind: cap(t), change: !/^manter\b/i.test(t) };
+    }
+    if (r.prop && decision(s, r) !== 'ignore') { const t = decidedText(s, r); if (t) return { ind: cap(t), change: true }; }
+    return { ind: 'Manter', change: false };
+  };
+  const cor = (v.cor || '').trim();
+  est.push({ crit: 'Cor', measured: '', ref: '', ind: cor || 'não indicada', change: false, span: true, dim: !cor });
+  for (const r of rows) {
+    if (r.todo) continue;
+    (r.key === 'dvo' ? func : est).push({ crit: r.crit, measured: r.measured || '—', ref: r.refShort || '', status: statusOf(r), ...indOf(r) });
+  }
+  for (const [f, l] of CONS) { // indicação escrita à mão num campo sem nenhum critério medido
+    if (f === 'cor' || f === 'notas' || first[f] || !over(f)) continue;
+    const t = (v[f] || '').trim(); if (!t) continue;
+    (f === 'dvo' ? func : est).push({ crit: l, measured: '—', ref: '', ind: cap(t), change: !/^manter\b/i.test(t) });
+  }
+  const fu = s.func || {}, art = [];
+  if (parseNum(fu.incl) != null) art.push(`inclinação condilar ${String(fu.incl).replace('.', ',')}°`);
+  if (parseNum(fu.bennett) != null) art.push(`ângulo de Bennett ${String(fu.bennett).replace('.', ',')}°`);
+  const fx = (crit, val, none) => func.push({ crit, measured: '', ref: '', ind: val || none, change: false, span: true, dim: !val });
+  fx('Esquema oclusal', fu.esquema, 'não indicado');
+  fx('Guia anterior', fu.guia, 'não indicada');
+  fx('Articulador', art.join(', '), 'não indicado');
+  fx('Bruxismo', fu.brux ? 'Paciente bruxómano' : '', 'não referido');
+  return { est, func, notes: (v.notas || '').split('\n').map(x => x.trim()).filter(Boolean) };
+}
+
+const CK = (() => { const x = DK.M + .42, R = DK.SW - DK.M; return { box: .2, crit: [x, 2.85], med: [x + 3.0, 3.2], ref: [x + 6.35, 2.45], ind: [x + 8.95, R - (x + 8.95)], R, top: 2.42, max: DK.SH - .8 }; })();
+function rowHeight(it, meas) {
+  const L = [meas(it.crit, 11, CK.crit[1], true)];
+  if (it.span) L.push(meas(it.ind, 11, CK.R - CK.med[0], it.change));
+  else L.push(meas(it.measured, 11, CK.med[1]), meas(it.ref, 10, CK.ref[1]), meas(it.ind, 11, CK.ind[1], it.change));
+  return Math.max(...L) * lhIn(11) + .2;
+}
+function deckPages(s, o, meas = measurer()) {
+  const pages = [{ kind: 'cover' }], ck = checklist(s), blocks = [];
+  const sec = t => blocks.push({ type: 'sec', t, h: .52 });
+  if (ck.est.length) { sec('CRITÉRIOS ESTÉTICOS'); ck.est.forEach(it => blocks.push({ type: 'row', it, h: rowHeight(it, meas) })); }
+  if (ck.func.length) { sec('CRITÉRIOS FUNCIONAIS'); ck.func.forEach(it => blocks.push({ type: 'row', it, h: rowHeight(it, meas) })); }
+  if (ck.notes.length) { sec('NOTAS PARA O TÉCNICO'); ck.notes.forEach(t => blocks.push({ type: 'note', t, h: meas('•  ' + t, 11, CK.R - CK.crit[0]) * lhIn(11) + .12 })); }
+  let cur = null, y = 0;
+  blocks.forEach((b, i) => {
+    const need = b.h + (b.type === 'sec' && blocks[i + 1] ? blocks[i + 1].h : 0);
+    if (!cur || y + need > CK.max) { cur = { kind: 'check', blocks: [], cont: !!cur }; pages.push(cur); y = CK.top; }
+    cur.blocks.push({ ...b, y }); y += b.h;
+  });
+  if (!cur) pages.push({ kind: 'check', blocks: [], cont: false });
+  return pages.concat(photoPlan(s, o));
+}
+const slidePlan = (s, o) => deckPages(s, o);
+
+const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida' };
 const photoCaption = (id, mode) => `Foto ${slotNum(id)} · ${slotOf(id).t.replace('Face — ', '').replace(/^./, c => c.toUpperCase())}${PHOTO_CAP[mode] ? ` — ${PHOTO_CAP[mode]}` : ''}`;
 const fileBase = (s, o) => `Comunicação Lab - ${((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '')}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}`;
+const wordmark = c => [{ t: 'lab', c: DK.WHITE }, { t: '.', c: c || DK.ACC }];
+
+function drawPage(sf, pg, n, N, s, o, ctx) {
+  const { SW, SH, M } = DK;
+  sf.page();
+  const footer = () => {
+    sf.rect(M, SH - .5, .12, .12, { fill: DK.ACC });
+    sf.text(ctx.foot, M + .24, SH - .53, 9, .25, { size: 9, color: DK.DIM });
+    sf.text(`${n} / ${N}`, SW - M - 2, SH - .53, 2, .25, { size: 9, color: DK.DIM, align: 'right' });
+  };
+  const chrome = cap => {
+    sf.text(wordmark(), M, .3, 1.4, .45, { size: 22, bold: true });
+    sf.text(cap, M + 1.5, .4, SW - 2 * M - 1.5, .3, { size: 12, color: DK.GREY, align: 'right' });
+    sf.line(M, .9, SW - M, .9, DK.RULE, .75); sf.rect(M, .885, .9, .035, { fill: DK.ACC });
+    footer();
+  };
+  if (pg.kind === 'cover') {
+    const c = coverLines(s, o);
+    sf.rect(0, 0, .16, SH, { fill: DK.ACC });
+    sf.text(wordmark(), M + .15, 1.05, 6, 1.4, { size: 88, bold: true });
+    sf.text(sf.tag || DK.TAG, M + .2, 2.55, 9, .4, { size: 17, color: DK.GREY });
+    sf.text('PEDIDO AO LABORATÓRIO', M + .2, 3.85, 9, .3, { size: 12, bold: true, color: DK.ACC });
+    sf.text(`Paciente: ${c.name || ''}`, M + .2, 4.2, SW - 2 * M - .2, .75, { size: 36, bold: true });
+    const rows = c.rows.filter(([, v]) => v), cw = (SW - 2 * M - .2) / 3;
+    rows.forEach(([l, v], i) => {
+      const x = M + .2 + (i % 3) * cw, y = 5.4 + Math.floor(i / 3) * 1.0;
+      sf.text(l.toUpperCase(), x, y, cw - .25, .25, { size: 9.5, color: DK.GREY });
+      sf.text(v, x, y + .27, cw - .25, .6, { size: 15, bold: true });
+    });
+    footer();
+    sf.text(`Exportado em ${new Date().toLocaleDateString('pt-PT')}`, SW / 2 - 2, SH - .53, 4, .25, { size: 9, color: DK.DIM, align: 'center' });
+  } else if (pg.kind === 'check') {
+    chrome('Checklist para o técnico');
+    sf.text(`Checklist para o técnico${pg.cont ? ' (continuação)' : ''}`, M, 1.12, SW - 2 * M, .5, { size: 26, bold: true });
+    sf.text('Todos os parâmetros estéticos e funcionais analisados, com o valor medido, a referência e a indicação. A laranja: alterar. Assinale cada linha ao verificar.', M, 1.66, SW - 2 * M, .3, { size: 11, color: DK.GREY });
+    for (const [k, t] of [['crit', 'PARÂMETRO'], ['med', 'MEDIDO'], ['ref', 'REFERÊNCIA'], ['ind', 'INDICAÇÃO']]) sf.text(t, CK[k][0], 2.1, CK[k][1], .25, { size: 8.5, bold: true, color: DK.DIM });
+    if (!pg.blocks.length) sf.text('Sem parâmetros analisados.', M, CK.top + .2, 8, .4, { size: 13, color: DK.GREY });
+    for (const b of pg.blocks) {
+      if (b.type === 'sec') { sf.text(b.t, M, b.y + .14, 8, .3, { size: 11, bold: true, color: DK.ACC }); sf.line(M, b.y + .46, CK.R, b.y + .46, DK.RULE, .75); continue; }
+      const y = b.y + .1;
+      if (b.type === 'note') { sf.text(`•  ${b.t}`, CK.crit[0], y - .04, CK.R - CK.crit[0], b.h, { size: 11, color: DK.SOFT }); continue; }
+      const it = b.it, ic = it.change ? DK.ACC2 : it.dim ? DK.DIM : DK.SOFT;
+      sf.rect(M + .02, y + .02, CK.box, CK.box, { line: it.change ? DK.ACC : '8A8A92', lw: 1 });
+      sf.text(it.crit, CK.crit[0], y, CK.crit[1], b.h, { size: 11, bold: true });
+      if (it.span) sf.text(it.ind, CK.med[0], y, CK.R - CK.med[0], b.h, { size: 11, color: ic, bold: it.change });
+      else {
+        sf.text(it.measured, CK.med[0], y, CK.med[1], b.h, { size: 11, color: DK.SOFT });
+        sf.text(it.ref, CK.ref[0], y + .01, CK.ref[1], b.h, { size: 10, color: DK.GREY });
+        sf.text(it.ind, CK.ind[0], y, CK.ind[1], b.h, { size: 11, color: ic, bold: it.change });
+      }
+      sf.line(M, b.y + b.h, CK.R, b.y + b.h, DK.RULE, .5);
+    }
+  } else {
+    chrome(photoCaption(pg.slot, pg.mode));
+    const c = renderPhoto(s, pg.slot, pg.mode, { anon: o.anon, bg: '#000000', maxW: ctx.maxW });
+    if (!c) return;
+    const top = 1.12, bh = SH - top - .72, bw = SW - 2 * M, k = Math.min(bw / c.width, bh / c.height), w = c.width * k, h = c.height * k;
+    sf.image(c.toDataURL('image/jpeg', .92), M + (bw - w) / 2, top + (bh - h) / 2, w, h, photoCaption(pg.slot, pg.mode));
+  }
+}
+function renderDeck(sf, s, o, ctx = {}) {
+  const pages = deckPages(s, o), c = coverLines(s, o);
+  ctx.foot = `Comunicação Lab · ${c.name || ''}${S.c.sessions.length > 1 ? ' · ' + s.name : ''}`;
+  pages.forEach((pg, i) => drawPage(sf, pg, i + 1, pages.length, s, o, ctx));
+}
+function pptxSurface() {
+  const pres = new PptxGenJS(); pres.defineLayout({ name: 'LAB', width: DK.SW, height: DK.SH }); pres.layout = 'LAB';
+  pres.defineSlideMaster({ title: 'PRETO', background: { color: '000000' } });
+  let sl;
+  return { pres,
+    page() { sl = pres.addSlide({ masterName: 'PRETO' }); },
+    text(t, x, y, w, h, o = {}) {
+      const base = { fontFace: DK.FONT, fontSize: o.size || 12, bold: !!o.bold, color: o.color || DK.WHITE };
+      const body = Array.isArray(t) ? t.map(r => ({ text: r.t, options: { color: r.c || base.color, bold: r.b ?? base.bold } })) : String(t ?? '');
+      sl.addText(body, { x, y, w, h, ...base, align: o.align || 'left', valign: 'top', margin: 0, isTextBox: true });
+    },
+    rect(x, y, w, h, o = {}) { sl.addShape(pres.ShapeType.rect, { x, y, w, h, fill: o.fill ? { color: o.fill } : { type: 'none' }, line: o.line ? { color: o.line, width: o.lw || 1 } : { type: 'none' } }); },
+    line(x1, y1, x2, y2, col, pt) { sl.addShape(pres.ShapeType.line, { x: x1, y: y1, w: x2 - x1, h: y2 - y1, line: { color: col, width: pt } }); },
+    image(data, x, y, w, h, alt) { sl.addImage({ data, x, y, w, h, altText: alt }); },
+  };
+}
+function pdfSurface() {
+  const { jsPDF } = window.jspdf, doc = new jsPDF({ orientation: 'landscape', unit: 'in', format: [DK.SH, DK.SW], compress: true });
+  const rgb = h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+  const font = (sz, b) => { doc.setFont('helvetica', b ? 'bold' : 'normal'); doc.setFontSize(sz); };
+  let first = true;
+  return { doc, tag: 'Comunicação clínica » laboratório',
+    page() { if (!first) doc.addPage([DK.SH, DK.SW], 'landscape'); first = false; doc.setFillColor(0, 0, 0); doc.rect(0, 0, DK.SW, DK.SH, 'F'); },
+    text(t, x, y, w, h, o = {}) {
+      const sz = o.size || 12, lh = lhIn(sz), asc = sz / 72 * .9;
+      if (Array.isArray(t)) { let cx = x; for (const r of t) { font(sz, r.b ?? o.bold); doc.setTextColor(...rgb(r.c || o.color || DK.WHITE)); const q = pdfT(r.t); doc.text(q, cx, y + asc); cx += doc.getTextWidth(q); } return; }
+      font(sz, o.bold); doc.setTextColor(...rgb(o.color || DK.WHITE));
+      const xx = o.align === 'right' ? x + w : o.align === 'center' ? x + w / 2 : x;
+      doc.splitTextToSize(pdfT(t), w * .95).forEach((ln, i) => doc.text(ln, xx, y + asc + i * lh, { align: o.align || 'left' }));
+    },
+    rect(x, y, w, h, o = {}) {
+      if (o.fill) doc.setFillColor(...rgb(o.fill));
+      if (o.line) { doc.setDrawColor(...rgb(o.line)); doc.setLineWidth((o.lw || 1) / 72); }
+      doc.rect(x, y, w, h, o.fill && o.line ? 'FD' : o.fill ? 'F' : 'S');
+    },
+    line(x1, y1, x2, y2, col, pt) { doc.setDrawColor(...rgb(col)); doc.setLineWidth(pt / 72); doc.line(x1, y1, x2, y2); },
+    image(data, x, y, w, h) { doc.addImage(data, 'JPEG', x, y, w, h, undefined, 'FAST'); },
+  };
+}
+function buildPres(s, o) { const sf = pptxSurface(); renderDeck(sf, s, o); return sf.pres; }
+function buildPdf(s, o) { const sf = pdfSurface(); renderDeck(sf, s, o, { maxW: 2200 }); return sf.doc; }
+
 function renderExportar() {
   const s = sess(), o = S.settings.exp, el = $('[data-step=exportar]');
   const draw = () => {
-    const miss = missing(s, o), plan = slidePlan(s, o);
+    const miss = missing(s, o), pages = deckPages(s, o);
     el.innerHTML = `<div class="card"><h2>Exportar para o técnico</h2>
       ${miss.length ? `<ul class="warns">${miss.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : '<p class="small ok-t">✓ Pronto para exportar</p>'}
-      <label class="chk"><input type="checkbox" data-opt="summary" ${o.summary ? 'checked' : ''}> Incluir anexo com as medições (medido, referência e indicação)</label>
-      <label class="chk"><input type="checkbox" data-opt="sim" ${o.sim ? 'checked' : ''}> Incluir diapositivos de simulação (posição alvo sobre a foto)</label>
+      <p class="small muted">As fotos seguem a ordem do protocolo. As de sorriso máximo e com afastadores vão em duplicado: sem linhas e com a bipupilar e a linha média facial.</p>
+      <label class="chk"><input type="checkbox" data-opt="marks" ${o.marks ? 'checked' : ''}> Incluir as restantes marcações (linha média dentária, plano oclusal, corredor bucal, proporções dentárias e perfil)</label>
+      <label class="chk sub"><input type="checkbox" data-opt="sim" ${o.sim ? 'checked' : ''} ${o.marks ? '' : 'disabled'}> Incluir diapositivos de simulação (posição alvo sobre a foto)</label>
       <label class="chk"><input type="checkbox" data-opt="anon" ${o.anon ? 'checked' : ''}> Anonimizar: código em vez do nome e barra nos olhos</label>
       <div class="acts"><button class="primary" data-act="pptx" ${miss.length ? 'disabled' : ''}>Exportar PowerPoint</button><button class="primary" data-act="pdf" ${miss.length ? 'disabled' : ''}>Exportar PDF</button><button data-act="caseFile">Exportar ficheiro do caso</button></div>
       <p class="small muted">As fotografias são processadas apenas neste dispositivo; ao exportar, os metadados das fotos (EXIF, localização) são removidos.</p></div>
-      <div class="card"><h2>Pré-visualização <small>${plan.length} diapositivos · o PDF segue a mesma ordem</small></h2><div class="slides" id="slides"></div></div>
+      <div class="card"><h2>Pré-visualização <small>${pages.length} diapositivos · o PDF é igual</small></h2><div class="slides" id="slides"></div></div>
       <div class="next"><button data-go="proposta">‹ Proposta</button></div>`;
     for (const inp of $$('[data-opt]', el)) inp.onchange = () => { o[inp.dataset.opt] = inp.checked; saveSettings(); draw(); };
-    const wrap = $('#slides'), K = { plain: '', lines: 'linhas', sim: 'simulação' };
-    plan.forEach((it, n) => {
+    const wrap = $('#slides'), K = { plain: '', ref: 'bipupilar + LM', lines: 'marcações', sim: 'simulação' };
+    pages.forEach((it, n) => {
       const d = document.createElement('div'); d.className = 'sl';
-      if (it.kind === 'photo') { const c = renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
-      else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx"><b>Paciente: ${esc(c.name || '')}</b>${c.rows.map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
-      else if (it.kind === 'summary') d.innerHTML = `<div class="tx"><b>Anexo · medições ${it.part}</b>${it.rows.map(r => `<div>${ICON[statusOf(r)]} ${esc(r.crit)}</div>`).join('')}</div>`;
-      else { const g = consGroups(s); d.innerHTML = `<div class="tx"><b>Indicações para o técnico</b>${g.change.length ? `<div style="color:#ff7a4d;font-weight:700;margin-top:3px">A ALTERAR</div>${g.change.map(([l, v], i) => `<div>${i + 1}. <b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}` : ''}${g.keep.length ? `<div style="font-weight:700;margin-top:3px">MANTER</div><div>${esc(g.keep.join(' · '))}</div>` : ''}${g.other.map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}${g.notes.map(n => `<div>• ${esc(n)}</div>`).join('')}</div>`; }
+      if (it.kind === 'photo') { const c = renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
+      else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover"><span class="wm">lab<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
+      else d.innerHTML = `<div class="tx"><b>Checklist${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div${b.it.change ? ' style="color:#ff8a5c"' : ''}>☐ ${esc(b.it.crit)}</div>`).join('')}</div>`;
       d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
     });
   };
   draw();
-}
-function buildPres(s, o) {
-    const SW = 14.222, SH = 10.667, FONT = 'Helvetica Neue', WHITE = 'FFFFFF';
-    const pres = new PptxGenJS(); pres.defineLayout({ name: 'LAB', width: SW, height: SH }); pres.layout = 'LAB';
-    pres.defineSlideMaster({ title: 'PRETO', background: { color: '000000' } });
-    const add = () => pres.addSlide({ masterName: 'PRETO' });
-    for (const it of slidePlan(s, o)) {
-      const sl = add();
-      if (it.kind === 'cover') {
-        const c = coverLines(s, o);
-        sl.addText(`Paciente: ${c.name || ''}`, { x: .76, y: .48, w: 12.7, h: 1.1, fontFace: FONT, fontSize: 38, bold: true, color: WHITE, isTextBox: true });
-        sl.addText(c.rows.flatMap(([l, v], i) => [{ text: `${l}: `, options: { bold: true } }, { text: v, options: { breakLine: i < c.rows.length - 1 } }]),
-          { x: .76, y: 2, w: 12.7, h: 8.3, fontFace: FONT, fontSize: 26, color: WHITE, valign: 'top', paraSpaceAfter: 22, isTextBox: true });
-      } else if (it.kind === 'photo') {
-        const c = renderPhoto(s, it.slot, it.mode, { anon: o.anon, bg: '#000000' }), top = .78, k = Math.min((SW - .4) / c.width, (SH - top - .2) / c.height), w = c.width * k, h = c.height * k;
-        sl.addText(photoCaption(it.slot, it.mode), { x: .4, y: .18, w: SW - .8, h: .5, fontFace: FONT, fontSize: 16, color: 'BBBBBB', isTextBox: true });
-        sl.addImage({ data: c.toDataURL('image/jpeg', .92), x: (SW - w) / 2, y: top + (SH - top - .2 - h) / 2, w, h, altText: `${slotOf(it.slot).t}${it.mode === 'lines' ? ' — linhas de referência' : it.mode === 'sim' ? ' — simulação da posição alvo' : ''}` });
-      } else if (it.kind === 'summary') {
-        sl.addText(`Anexo · medições${it.part ? ` (${it.part})` : ''}`, { x: .6, y: .35, w: 13, h: .9, fontFace: FONT, fontSize: 32, bold: true, color: WHITE, isTextBox: true });
-        sl.addText('✕ a corrigir   ·   ! no limite   ·   ✓ dentro da referência   ·   ≈ valor aproximado (sem calibração)', { x: .5, y: SH - .65, w: 13.2, h: .4, fontFace: FONT, fontSize: 12, color: '999999', isTextBox: true });
-        const hd = ['Critério', 'Medido', 'Referência', 'Indicação'].map(t => ({ text: t, options: { bold: true, fill: { color: '1F2228' } } }));
-        const body = it.rows.map(r => [`${ICON[statusOf(r)]}  ${r.crit}`, r.measured, r.refShort, r.prop ? (decision(s, r) === 'ignore' ? 'Ignorado' : cap(decidedText(s, r))) : 'Manter']);
-        sl.addTable([hd, ...body], { x: .5, y: 1.45, w: 13.2, colW: [2.8, 3.4, 2.8, 4.2], fontFace: FONT, fontSize: 13, color: WHITE, fill: { color: '000000' }, border: { type: 'solid', pt: .75, color: '3A3F48' }, valign: 'top', margin: .08 });
-      } else {
-        const g = consGroups(s), ACC = 'FF6A33', runs = [];
-        const head = t => runs.push({ text: t, options: { bold: true, color: ACC, fontSize: 15, breakLine: true, paraSpaceBefore: runs.length ? 14 : 0 } });
-        const item = (l, v, n) => runs.push({ text: `${n ? n + '.  ' : ''}${l}: `, options: { bold: true } }, { text: v, options: { breakLine: true } });
-        if (g.change.length) { head('A ALTERAR'); g.change.forEach(([l, v], i) => item(l, v, i + 1)); }
-        if (g.keep.length) { head('MANTER'); runs.push({ text: g.keep.join('  ·  '), options: { breakLine: true } }); }
-        if (g.other.length) { head('COR E OCLUSÃO'); g.other.forEach(([l, v]) => item(l, v)); }
-        if (g.notes.length) { head('NOTAS'); g.notes.forEach(n => runs.push({ text: `•  ${n}`, options: { breakLine: true } })); }
-        if (runs.length) runs[runs.length - 1].options.breakLine = false;
-        const chars = runs.reduce((n, r) => n + r.text.length, 0), lines = runs.filter(r => r.options.breakLine).length;
-        const size = chars > 1300 || lines > 20 ? 15 : chars > 950 || lines > 16 ? 17 : chars > 650 || lines > 12 ? 20 : 23;
-        sl.addText('Indicações para o técnico', { x: .7, y: .45, w: 12.8, h: 1, fontFace: FONT, fontSize: 36, bold: true, color: WHITE, isTextBox: true });
-        if (runs.length) sl.addText(runs, { x: .7, y: 1.6, w: 12.8, h: 8.6, fontFace: FONT, fontSize: size, color: WHITE, valign: 'top', paraSpaceAfter: 6, isTextBox: true });
-        else sl.addText('Sem alterações: manter tudo como na prova.', { x: .7, y: 1.6, w: 12.8, h: 1, fontFace: FONT, fontSize: 22, color: WHITE, isTextBox: true });
-      }
-    }
-    return pres;
 }
 async function exportPptx() {
   if (!window.PptxGenJS) { toast('Biblioteca de exportação não carregada — recarregue a página', 'bad'); return; }
@@ -1473,83 +1617,6 @@ async function exportPptx() {
     if (await saveFile(await pres.write({ outputType: 'blob' }), fileBase(s, o) + '.pptx')) toast('PowerPoint exportado', 'ok');
   } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'bad'); }
   if (btn) { btn.disabled = false; btn.textContent = 'Exportar PowerPoint'; }
-}
-// PDF A4 horizontal, fundo branco (imprimível): capa + indicações, fotos (uma por página), anexo com medições.
-function buildPdf(s, o) {
-  const { jsPDF } = window.jspdf, W = 297, H = 210, M = 16, CW = W - 2 * M, doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
-  // Helvetica do PDF só cobre Latin-1: trocar símbolos que não existem nela
-  const T = t => String(t ?? '').replace(/≈\s?/g, '~').replace(/→/g, '->').replace(/≤\s?/g, '<= ').replace(/≥\s?/g, '>= ').replace(/−/g, '-').replace(/∥/g, '//').replace(/↔/g, '<->').replace(/[✓✕]/g, '').replace(/[^\x00-\xFF–—‘’“”•…]/g, '');
-  const ACC = [230, 70, 15], INK = [20, 20, 22], GREY = [110, 110, 118], lh = sz => sz * .3528 * 1.32;
-  const c = coverLines(s, o), title = T(`Comunicação Lab · ${c.name || ''}${S.c.sessions.length > 1 ? ' · ' + s.name : ''}`);
-  let y = M;
-  const foot = () => { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text(title, M, H - 8); doc.text(String(doc.getNumberOfPages()), W - M, H - 8, { align: 'right' }); };
-  const newPage = () => { foot(); doc.addPage(); y = M; };
-  const text = (t, { size = 11, bold = false, color = INK, x = M, w = CW, gap = 1.2 } = {}) => {
-    doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size); doc.setTextColor(...color);
-    for (const ln of doc.splitTextToSize(T(t), w)) { if (y + lh(size) > H - 15) newPage(); doc.text(ln, x, y + lh(size) * .78); y += lh(size); }
-    y += gap;
-  };
-  const head = t => { if (y + 16 > H - 15) newPage(); y += 3; doc.setFillColor(...ACC); doc.rect(M, y + .6, 2.2, 4.4, 'F'); text(t, { size: 10.5, bold: true, color: ACC, x: M + 4.5, gap: 2 }); };
-
-  // página 1: identificação + indicações
-  text(`Paciente: ${c.name || ''}`, { size: 22, bold: true, gap: 3 });
-  const cols = 3, cw = CW / cols, rows = c.rows.filter(([, v]) => v);
-  for (let i = 0; i < rows.length; i += cols) {
-    if (y + 12 > H - 15) newPage();
-    rows.slice(i, i + cols).forEach(([l, v], k) => { const x = M + k * cw;
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...GREY); doc.text(T(l).toUpperCase(), x, y + 3);
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); doc.setTextColor(...INK); doc.text(doc.splitTextToSize(T(v), cw - 4)[0], x, y + 8.5); });
-    y += 13;
-  }
-  doc.setDrawColor(215); doc.setLineWidth(.3); doc.line(M, y + 1, W - M, y + 1); y += 6;
-  text('Indicações para o técnico', { size: 17, bold: true, gap: 1 });
-  const g = consGroups(s), item = (l, v, n) => {
-    const x = M + (n ? 8 : 0);
-    if (y + 12 > H - 15) newPage();
-    if (n) { doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); doc.setTextColor(...ACC); doc.text(String(n), M + 1, y + lh(12.5) * .78); }
-    text(l, { size: 12.5, bold: true, x, w: CW - (x - M), gap: .2 }); text(v, { size: 12.5, x, w: CW - (x - M), gap: 2.4 });
-  };
-  if (g.change.length) { head('A ALTERAR'); g.change.forEach(([l, v], i) => item(l, v, i + 1)); }
-  if (g.keep.length) { head('MANTER'); text(g.keep.join('  ·  '), { size: 12.5, gap: 2 }); }
-  if (g.other.length) { head('COR E OCLUSÃO'); g.other.forEach(([l, v]) => text(`${l}: ${v}`, { size: 12.5, gap: 1.6 })); }
-  if (g.notes.length) { head('NOTAS'); g.notes.forEach(n => text(`•  ${n}`, { size: 12.5, gap: 1.6 })); }
-  if (!g.change.length && !g.keep.length && !g.other.length && !g.notes.length) text('Sem alterações: manter tudo como na prova.', { size: 12 });
-
-  // fotos
-  for (const it of slidePlan(s, o).filter(x => x.kind === 'photo')) {
-    newPage();
-    const cv = renderPhoto(s, it.slot, it.mode, { anon: o.anon, bg: '#ffffff', maxW: 2200 });
-    if (!cv) continue;
-    text(photoCaption(it.slot, it.mode), { size: 12, bold: true, gap: 2 });
-    const bh = H - 15 - y, k = Math.min(CW / cv.width, bh / cv.height), w = cv.width * k, h = cv.height * k;
-    doc.addImage(cv.toDataURL('image/jpeg', .9), 'JPEG', M + (CW - w) / 2, y + (bh - h) / 2, w, h, undefined, 'FAST');
-  }
-
-  // anexo: medições
-  if (o.summary) {
-    const rows = findings(s).filter(r => !r.todo);
-    if (rows.length) {
-      newPage();
-      text('Anexo · medições', { size: 17, bold: true, gap: 1 });
-      text('Laranja: a corrigir · amarelo: no limite · verde: dentro da referência · ~ valor aproximado (sem calibração)', { size: 9, color: GREY, gap: 3 });
-      const CWS = [60, 70, 55, 80], HD = ['Critério', 'Medido', 'Referência', 'Indicação'], SZ = 9.5, pad = 2;
-      const col = { bad: ACC, warn: [228, 178, 40], ok: [60, 170, 95], na: [170, 170, 170] };
-      const header = () => { doc.setFillColor(34, 34, 38); doc.rect(M, y, CW, 7, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(SZ); doc.setTextColor(255);
-        let x = M; HD.forEach((t, i) => { doc.text(t, x + pad, y + 4.8); x += CWS[i]; }); y += 7; };
-      header();
-      for (const r of rows) {
-        const st = statusOf(r), cells = [r.crit, r.measured, r.refShort, r.prop ? (decision(s, r) === 'ignore' ? 'Ignorado (manter)' : cap(decidedText(s, r))) : 'Manter'];
-        doc.setFontSize(SZ); const L = cells.map((t, i) => doc.splitTextToSize(T(t), CWS[i] - 2 * pad - (i ? 0 : 4))), rh = Math.max(...L.map(l => l.length)) * lh(SZ) + 2 * pad;
-        if (y + rh > H - 15) { newPage(); header(); }
-        let x = M; L.forEach((ls, i) => { doc.setFont('helvetica', i === 0 || i === 3 ? 'bold' : 'normal'); doc.setTextColor(...(i === 2 ? GREY : INK));
-          doc.text(ls, x + pad + (i ? 0 : 4), y + pad + lh(SZ) * .78); x += CWS[i]; });
-        doc.setFillColor(...col[st]); doc.circle(M + pad + 1.3, y + pad + 1.8, 1.3, 'F');
-        y += rh; doc.setDrawColor(225); doc.line(M, y, W - M, y);
-      }
-    }
-  }
-  foot();
-  return doc;
 }
 async function exportPdf() {
   if (!window.jspdf?.jsPDF) { toast('Biblioteca de PDF não carregada — recarregue a página', 'bad'); return; }
@@ -1689,4 +1756,4 @@ function route() {
   route();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, checklist, deckPages, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };

@@ -298,3 +298,9 @@ dialog::backdrop { background:rgba(0,0,0,.7); }
   .acts button, .acts select { flex:1; min-height:46px; }
   #toasts { bottom:calc(var(--navh) + 86px + env(safe-area-inset-bottom)); }
 }
+.chk.sub { margin-left:30px; }
+.chk input:disabled { opacity:.4; }
+.chk:has(input:disabled) { color:var(--muted); cursor:default; }
+.sl .tx.cover { border-left:4px solid var(--accent); }
+.sl .tx .wm { display:block; font-weight:800; font-size:20px; letter-spacing:-.04em; line-height:1; margin-bottom:6px; }
+.sl .tx .wm i { font-style:normal; color:var(--accent); }
