@@ -1376,9 +1376,9 @@ function renderPView(rows) {
   el.innerHTML = `<div class="pv-h"><b>Fotos</b>${crit ? `<span class="small muted">· ${esc(crit.crit)}</span>` : ''}<button class="ghost pv-tg" data-pva="hide" aria-expanded="${!PV.hide}">${PV.hide ? 'Mostrar' : 'Ocultar'}</button></div>
     <div class="pv-body"${PV.hide ? ' hidden' : ''}>
     <div class="pv-tabs" role="tablist">${ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('')}</div>
-    <div class="pv-img" id="pvImg" title="Toque para ampliar"></div>
+    <div class="pv-stage"><div class="pv-img" id="pvImg" title="Toque para ampliar"></div>
     <div class="pv-f">${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : '<span class="small muted">Foto sem marcações</span>'}
-      <span class="sp"></span>${slot.groups ? `<button class="ghost" data-mark="${id}">Ajustar pontos</button>` : ''}<button class="ghost" data-pva="full">Ampliar</button></div></div>`;
+      <span class="sp"></span>${slot.groups ? `<button class="ghost" data-mark="${id}">Ajustar pontos</button>` : ''}<button class="ghost" data-pva="full">Ampliar</button></div></div></div>`;
   if (!PV.hide) { const c = renderPhoto(s, id, mode, { maxW: 1800 }); if (c) mountZoom($('#pvImg'), c); }
   const tabs = $('.pv-tabs', el), on = $('.pv-tabs .on', el); if (tabs && on) requestAnimationFrame(() => { tabs.scrollLeft = on.getBoundingClientRect().left - tabs.getBoundingClientRect().left + tabs.scrollLeft - 8; });
   for (const b of $$('[data-pvs]', el)) b.onclick = () => { PV.slot = b.dataset.pvs; PV.key = null; PV.zoom = 1; for (const o of $$('#fcards .fc')) o.classList.remove('sel'); renderPView(); };

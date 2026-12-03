@@ -313,7 +313,7 @@ dialog::backdrop { background:rgba(0,0,0,.7); }
 .slots-h { grid-column:1/-1; margin-top:14px; display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
 .refsel { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 /* Proposta: painel de fotos ao lado das cartas */
-.pwrap { display:grid; grid-template-columns:minmax(0, 3fr) minmax(340px, 2fr); min-width:0; gap:14px; align-items:start; margin-bottom:16px; }
+.pwrap { display:grid; grid-template-columns:minmax(0, 7fr) minmax(320px, 3fr); min-width:0; gap:14px; align-items:start; margin-bottom:16px; }
 .pwrap .fcards { grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); margin-bottom:0; }
 .pcol { min-width:0; }
 .pcol .psum { padding:14px 18px; gap:14px; }
@@ -336,7 +336,7 @@ dialog::backdrop { background:rgba(0,0,0,.7); }
 .pv-img.zoomed { display:block; }
 .pv-img canvas { display:block; }
 .pv-img.zoomed { overflow:auto; cursor:grab; touch-action:none; }
-.pview .pv-img { max-height:calc(100vh - var(--hdr) - 290px); }
+.pview .pv-img { max-height:calc(100vh - var(--hdr) - 215px); }
 .pv-img.big { max-height:calc(100vh - 180px); }
 .pv-f { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .pv-f .sp { flex:1; }
@@ -350,15 +350,30 @@ dialog::backdrop { background:rgba(0,0,0,.7); }
   .pwrap { grid-template-columns:minmax(0, 1fr); }
   .pv-tabs { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
   .pview { z-index:15; max-height:none; box-shadow:0 10px 30px rgba(0,0,0,.45); }
-  .pview .pv-img { max-height:28vh; }
+  .pview .pv-img { max-height:40vh; }
   .pview.min { padding:8px 12px; }
 }
 @media (max-width:760px) { .pview { top:calc(var(--hdr) + 4px); } }
 @media (max-width:760px) {
   .pview { padding:10px; gap:8px; }
-  .pview .pv-img { max-height:24vh; }
+  .pview .pv-img { max-height:36vh; }
   .pv-f { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
   .pv-f .seg button { padding:5px 10px; }
   .pv-f [data-mark] { display:none; }
   .pv-tabs button { min-height:30px; }
+}
+/* controlos por cima da foto, para a foto ocupar o espaço todo */
+.pv-stage { position:relative; display:flex; flex-direction:column; min-height:0; }
+.pv-stage .pv-f { position:absolute; left:10px; right:10px; bottom:10px; pointer-events:none; }
+.pv-stage .pv-f > * { pointer-events:auto; }
+.pv-stage .pv-f .seg, .pv-stage .pv-f .ghost, .pv-stage .pv-f > span.small { background:rgba(18,18,20,.78); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); }
+.pv-stage .pv-f > span.small { padding:6px 12px; border-radius:999px; }
+.pv-stage .pv-f .sp { pointer-events:none; background:none; }
+.pv-stage .pv-f .ghost { border-radius:999px; color:#fff; }
+.pview .pv-img { min-height:200px; }
+@media (max-width:760px) {
+  .pv-stage .pv-f { left:6px; right:6px; bottom:6px; gap:6px; overflow:visible; }
+  .pv-stage .pv-f .seg { padding:3px; gap:2px; }
+  .pv-stage .pv-f .seg button { padding:4px 8px; font-size:12px; min-height:30px; }
+  .pv-stage .pv-f .ghost { padding:4px 10px; font-size:12px; min-height:30px; }
 }
