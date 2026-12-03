@@ -93,7 +93,7 @@ const DEFAULT_PHRASES = ['Peço vídeo validação sff', 'Utilizar valores de in
 
 const RULES = {
   lmMm: [1.5, 'Linha média: desvio (mm)'], lmDeg: [0, 'Linha média: inclinação (°)'], plDeg: [1, 'Plano oclusal: inclinação (°)'],
-  cbMax: [15, 'Corredor bucal total máximo (%)'], cbMin: [0, 'Corredor bucal total mínimo (%) — preferência clínica'],
+  cbMax: [25, 'Corredor bucal total máximo (%)'], cbMin: [0, 'Corredor bucal total mínimo (%) — preferência clínica'],
   restTol: [1, 'Exposição em repouso: tolerância ao alvo (mm)'], ging: [0, 'Exposição gengival no sorriso (mm)'],
   whMin: [75, 'IC largura/altura mínima (%)'], whMax: [85, 'IC largura/altura máxima (%)'],
   lcMin: [60, 'Lateral/central mínimo (%)'], lcMax: [75, 'Lateral/central máximo (%)'],
@@ -1867,6 +1867,8 @@ function route() {
   await DB.open();
   const st = await DB.get('settings', 'main').catch(() => null);
   if (st) S.settings = { ...S.settings, ...st, exp: { ...S.settings.exp, ...(st.exp || {}) } };
+  // 03/12/2026: o máximo do corredor bucal passou de 15% para 25%; um 15% guardado era o valor antigo por defeito
+  if (!S.settings.cb25) { if (parseNum(S.settings.rules?.cbMax) === 15) delete S.settings.rules.cbMax; S.settings.cb25 = true; saveSettings(); }
   try { if (!window.LAB_CFG?.artifact && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch { /* sem cache offline */ }
   try { navigator.storage?.persist?.().catch(() => {}); } catch { /* armazenamento não persistente */ }
   route();
