@@ -1327,7 +1327,7 @@ function editorAction(a) {
 // ================= passo 4: proposta =================
 function renderProposta() {
   const s = sess(), el = $('[data-step=proposta]'), f = s.func;
-  el.innerHTML = `<div class="sumchips" id="sumchips"></div><div class="pwrap"><aside class="pview" id="pview" aria-label="Fotos do caso"></aside><div class="fcards" id="fcards"></div></div>
+  el.innerHTML = `<div class="pwrap"><aside class="pview" id="pview" aria-label="Fotos do caso"></aside><div class="pcol"><div class="sumchips" id="sumchips"></div><div class="fcards" id="fcards"></div></div></div>
     <div class="card"><h2>Funcional <small>não medido em fotografia</small></h2><div class="grid">
       <label class="fld"><span>Esquema oclusal</span><select data-func="esquema"><option value="">—</option>${ESQUEMAS.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>
       <label class="fld"><span>Guia anterior</span><input type="text" data-func="guia" value="${esc(f.guia || '')}" placeholder="ex.: manter guia atual"></label>
@@ -1361,7 +1361,8 @@ function pvSlots(s, rows) {
   const all = SLOTS.map(o => o.id).concat(extraIds(s)).filter(id => s.photos[id] && imgOf(s, id));
   return all.filter(id => used.has(id)).concat(all.filter(id => !used.has(id)));
 }
-const shortT = id => isExtra(id) ? 'Adicional' : slotOf(id).t.replace(/^(Face|Close-up|Intraoral|Perfil) — /, (m, a) => a === 'Face' ? '' : a + ' ').replace(/^./, c => c.toUpperCase());
+const PV_SHORT = { rep: 'Boca fechada', entre: 'Repouso', sorA: 'Sorriso máximo', afast: 'Afastadores', cuRep: 'Close-up repouso', cuSor: 'Close-up sorriso', ioF: 'Intraoral frontal', ioE: 'Intraoral esq.', ioD: 'Intraoral dir.', pRep: 'Perfil repouso', pSorD: 'Perfil sorriso dir.', pSorE: 'Perfil sorriso esq.' };
+const shortT = id => isExtra(id) ? 'Adicional' : PV_SHORT[id] || slotOf(id).t;
 function renderPView(rows) {
   const el = $('#pview'); if (!el) return;
   const s = sess(); rows ||= findings(s);
@@ -1374,12 +1375,12 @@ function renderPView(rows) {
   el.classList.toggle('min', PV.hide);
   el.innerHTML = `<div class="pv-h"><b>Fotos</b>${crit ? `<span class="small muted">· ${esc(crit.crit)}</span>` : ''}<button class="ghost pv-tg" data-pva="hide" aria-expanded="${!PV.hide}">${PV.hide ? 'Mostrar' : 'Ocultar'}</button></div>
     <div class="pv-body"${PV.hide ? ' hidden' : ''}>
-    <div class="pv-tabs" role="tablist">${ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}" data-pvs="${x}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('')}</div>
+    <div class="pv-tabs" role="tablist">${ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('')}</div>
     <div class="pv-img" id="pvImg" title="Toque para ampliar"></div>
     <div class="pv-f">${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : '<span class="small muted">Foto sem marcações</span>'}
       <span class="sp"></span>${slot.groups ? `<button class="ghost" data-mark="${id}">Ajustar pontos</button>` : ''}<button class="ghost" data-pva="full">Ampliar</button></div></div>`;
   if (!PV.hide) { const c = renderPhoto(s, id, mode, { maxW: 1800 }); if (c) mountZoom($('#pvImg'), c); }
-  const tabs = $('.pv-tabs', el), on = $('.pv-tabs .on', el); if (tabs && on && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - 8;
+  const tabs = $('.pv-tabs', el), on = $('.pv-tabs .on', el); if (tabs && on) requestAnimationFrame(() => { tabs.scrollLeft = on.getBoundingClientRect().left - tabs.getBoundingClientRect().left + tabs.scrollLeft - 8; });
   for (const b of $$('[data-pvs]', el)) b.onclick = () => { PV.slot = b.dataset.pvs; PV.key = null; PV.zoom = 1; for (const o of $$('#fcards .fc')) o.classList.remove('sel'); renderPView(); };
   for (const b of $$('[data-pvm]', el)) b.onclick = () => { PV.mode = b.dataset.pvm; renderPView(); };
   $('[data-pva=hide]', el).onclick = () => { PV.hide = !PV.hide; renderPView(); };

@@ -313,9 +313,14 @@ dialog::backdrop { background:rgba(0,0,0,.7); }
 .slots-h { grid-column:1/-1; margin-top:14px; display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
 .refsel { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 /* Proposta: painel de fotos ao lado das cartas */
-.pwrap { display:grid; grid-template-columns:minmax(360px, 44%) minmax(0, 1fr); min-width:0; gap:14px; align-items:start; margin-bottom:16px; }
+.pwrap { display:grid; grid-template-columns:minmax(0, 3fr) minmax(340px, 2fr); min-width:0; gap:14px; align-items:start; margin-bottom:16px; }
 .pwrap .fcards { grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); margin-bottom:0; }
-.pview { position:sticky; top:calc(var(--hdr) + 64px); background:var(--panel); border-radius:var(--r); padding:12px; display:flex; flex-direction:column; gap:10px; max-height:calc(100vh - var(--hdr) - 160px); min-width:0; }
+.pcol { min-width:0; }
+.pcol .psum { padding:14px 18px; gap:14px; }
+.pcol .psum .big { font-size:32px; }
+.pcol .psum .ring { width:64px; height:64px; }
+.pcol .pfil { margin-bottom:12px; }
+.pview { position:sticky; top:calc(var(--hdr) + 64px); background:var(--panel); border-radius:var(--r); padding:12px; display:flex; flex-direction:column; gap:10px; max-height:calc(100vh - var(--hdr) - 150px); min-width:0; }
 .pview .pv-body { display:flex; flex-direction:column; gap:10px; min-height:0; }
 .pv-h { display:flex; align-items:center; gap:8px; padding:0 4px; }
 .pv-h b { font-size:15px; }
@@ -331,7 +336,7 @@ dialog::backdrop { background:rgba(0,0,0,.7); }
 .pv-img.zoomed { display:block; }
 .pv-img canvas { display:block; }
 .pv-img.zoomed { overflow:auto; cursor:grab; touch-action:none; }
-.pview .pv-img { max-height:calc(100vh - var(--hdr) - 330px); }
+.pview .pv-img { max-height:calc(100vh - var(--hdr) - 290px); }
 .pv-img.big { max-height:calc(100vh - 180px); }
 .pv-f { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .pv-f .sp { flex:1; }
