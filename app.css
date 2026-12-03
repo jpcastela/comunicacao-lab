@@ -377,3 +377,6 @@ dialog::backdrop { background:rgba(0,0,0,.7); }
   .pv-stage .pv-f .seg button { padding:4px 8px; font-size:12px; min-height:30px; }
   .pv-stage .pv-f .ghost { padding:4px 10px; font-size:12px; min-height:30px; }
 }
+/* a foto nunca é esticada: o canvas mantém sempre a proporção dentro do painel */
+.pv-img { align-items:center; }
+.pv-img canvas { flex:none; object-fit:contain; }
