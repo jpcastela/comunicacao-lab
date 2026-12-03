@@ -1327,11 +1327,11 @@ function editorAction(a) {
 // ================= passo 4: proposta =================
 function renderProposta() {
   const s = sess(), el = $('[data-step=proposta]'), f = s.func;
-  el.innerHTML = `<div class="sumchips" id="sumchips"></div><div class="fcards" id="fcards"></div>
+  el.innerHTML = `<div class="sumchips" id="sumchips"></div><div class="pwrap"><aside class="pview" id="pview" aria-label="Fotos do caso"></aside><div class="fcards" id="fcards"></div></div>
     <div class="card"><h2>Funcional <small>não medido em fotografia</small></h2><div class="grid">
       <label class="fld"><span>Esquema oclusal</span><select data-func="esquema"><option value="">—</option>${ESQUEMAS.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>
       <label class="fld"><span>Guia anterior</span><input type="text" data-func="guia" value="${esc(f.guia || '')}" placeholder="ex.: manter guia atual"></label>
-      <label class="chk"><input type="checkbox" data-func="brux" ${f.brux ? 'checked' : ''}> Paciente bruxómano <small class="muted">(opcional)</small></label>
+      <label class="chk"><input type="checkbox" data-func="brux" ${f.brux ? 'checked' : ''}> <span>Paciente bruxómano <small class="muted">(opcional)</small></span></label>
       <div class="grid brux" id="bruxVals" ${f.brux ? '' : 'hidden'}>
       <label class="fld"><span>Inclinação condilar (°) <small class="muted">predefinido ${BRUX_DEF.incl}°</small></span><input type="number" inputmode="decimal" data-func="incl" value="${esc(f.incl || '')}"></label>
       <label class="fld"><span>Ângulo de Bennett (°) <small class="muted">predefinido ${BRUX_DEF.bennett}°</small></span><input type="number" inputmode="decimal" data-func="bennett" value="${esc(f.bennett || '')}"></label></div></div></div>
@@ -1352,6 +1352,55 @@ function renderProposta() {
   $('#rulesF').innerHTML = Object.entries(RULES).map(([k, [, l]]) => `<label class="fld"><span>${esc(l)}</span><input type="number" inputmode="decimal" step="0.5" data-rule="${k}" value="${rule(k)}"></label>`).join('');
   for (const inp of $$('[data-rule]', el)) inp.addEventListener('input', () => { S.settings.rules[inp.dataset.rule] = inp.value; saveSettings(); refreshProposta(); });
   renderConsForm(); refreshProposta();
+}
+// Painel de fotos no passo Proposta: ver a foto do critério enquanto se valida ou edita a proposta.
+// Modos: sem linhas, linhas e pontos marcados, simulação da posição pretendida (quando existe). Toque na foto para ampliar.
+const PV = { slot: null, key: null, mode: 'lines', zoom: 1, hide: false };
+function pvSlots(s, rows) {
+  const used = new Set((rows || []).map(r => r.src).filter(Boolean));
+  const all = SLOTS.map(o => o.id).concat(extraIds(s)).filter(id => s.photos[id] && imgOf(s, id));
+  return all.filter(id => used.has(id)).concat(all.filter(id => !used.has(id)));
+}
+const shortT = id => isExtra(id) ? 'Adicional' : slotOf(id).t.replace(/^(Face|Close-up|Intraoral|Perfil) — /, (m, a) => a === 'Face' ? '' : a + ' ').replace(/^./, c => c.toUpperCase());
+function renderPView(rows) {
+  const el = $('#pview'); if (!el) return;
+  const s = sess(); rows ||= findings(s);
+  const ids = pvSlots(s, rows);
+  if (!ids.length) { el.innerHTML = '<div class="pv-empty small muted">Sem fotos neste caso.</div>'; return; }
+  if (!PV.slot || !ids.includes(PV.slot)) { const first = rows.find(r => statusOf(r) === 'bad' && r.src && ids.includes(r.src)); PV.slot = first?.src || ids[0]; PV.zoom = 1; }
+  const id = PV.slot, p = s.photos[id], slot = slotOf(id), canLines = !!(slot.lines && p.pts), canSim = canLines && hasSim(p, slot, s);
+  if (PV.mode === 'sim' && !canSim) PV.mode = 'lines';
+  const mode = canLines ? PV.mode : 'plain', crit = PV.key && rows.find(r => r.key === PV.key && r.src === id);
+  el.classList.toggle('min', PV.hide);
+  el.innerHTML = `<div class="pv-h"><b>Fotos</b>${crit ? `<span class="small muted">· ${esc(crit.crit)}</span>` : ''}<button class="ghost pv-tg" data-pva="hide" aria-expanded="${!PV.hide}">${PV.hide ? 'Mostrar' : 'Ocultar'}</button></div>
+    <div class="pv-body"${PV.hide ? ' hidden' : ''}>
+    <div class="pv-tabs" role="tablist">${ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}" data-pvs="${x}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('')}</div>
+    <div class="pv-img" id="pvImg" title="Toque para ampliar"></div>
+    <div class="pv-f">${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : '<span class="small muted">Foto sem marcações</span>'}
+      <span class="sp"></span>${slot.groups ? `<button class="ghost" data-mark="${id}">Ajustar pontos</button>` : ''}<button class="ghost" data-pva="full">Ampliar</button></div></div>`;
+  if (!PV.hide) { const c = renderPhoto(s, id, mode, { maxW: 1800 }); if (c) mountZoom($('#pvImg'), c); }
+  const tabs = $('.pv-tabs', el), on = $('.pv-tabs .on', el); if (tabs && on && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - 8;
+  for (const b of $$('[data-pvs]', el)) b.onclick = () => { PV.slot = b.dataset.pvs; PV.key = null; PV.zoom = 1; for (const o of $$('#fcards .fc')) o.classList.remove('sel'); renderPView(); };
+  for (const b of $$('[data-pvm]', el)) b.onclick = () => { PV.mode = b.dataset.pvm; renderPView(); };
+  $('[data-pva=hide]', el).onclick = () => { PV.hide = !PV.hide; renderPView(); };
+  $('[data-pva=full]', el)?.addEventListener('click', () => {
+    const d = openDlg(`<div class="dlg pv-dlg"><div class="dlg-h"><b>${slotNum(id)}. ${esc(slot.t)}</b><button class="ghost" data-x aria-label="Fechar">✕</button></div><div class="pv-img big" id="pvBig" title="Toque para ampliar"></div><p class="small muted" style="margin:0">Toque na foto para ampliar ou reduzir; com a foto ampliada, arraste para percorrer.</p></div>`);
+    const c = renderPhoto(s, id, mode, { maxW: 2600 }); if (c) mountZoom($('#pvBig', d), c);
+  });
+}
+// Ampliação simples: tocar amplia 2,5× no ponto tocado; tocar de novo volta ao tamanho inteiro. Ampliada, a foto percorre-se arrastando ou com a roda.
+function mountZoom(box, c) {
+  box.innerHTML = ''; box.append(c);
+  let z = false, drag = null, moved = false;
+  box.onpointerdown = e => { if (!z) return; drag = { x: e.clientX, y: e.clientY, l: box.scrollLeft, t: box.scrollTop }; moved = false; box.setPointerCapture(e.pointerId); };
+  box.onpointermove = e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 4) moved = true; box.scrollLeft = drag.l - dx; box.scrollTop = drag.t - dy; };
+  box.onpointerup = () => { drag = null; };
+  box.onclick = e => {
+    if (moved) { moved = false; return; }
+    const r = c.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+    const w0 = c.getBoundingClientRect().width; z = !z; box.classList.toggle('zoomed', z); c.style.width = z ? `${Math.round(w0 * 2.5)}px` : '';
+    if (z) { const r2 = c.getBoundingClientRect(); box.scrollLeft = fx * r2.width - box.clientWidth / 2; box.scrollTop = fy * r2.height - box.clientHeight / 2; }
+  };
 }
 let PF = 'all';
 function refreshProposta() {
@@ -1376,11 +1425,18 @@ function refreshProposta() {
         (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>`);
       else body += st === 'warn' ? '<div class="small warn-t">Perto do limite — Manter (avaliar clinicamente)</div>' : '<div class="small ok-t">Dentro da referência — Manter</div>';
     }
-    return `<div class="fc ${st}"><div class="hd"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span><b>${esc(r.crit)}</b><button class="info" data-ref="${r.key}" aria-label="Ver referência">i</button></div>
+    const pvb = r.src && s.photos[r.src] ? `<button class="pvbtn" data-pvk="${r.key}" title="Mostrar a foto ${slotNum(r.src)} no painel">Foto ${slotNum(r.src)}</button>` : '';
+    return `<div class="fc ${st}${PV.key === r.key ? ' sel' : ''}" data-fk="${r.key}"><div class="hd"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span><b>${esc(r.crit)}</b>${pvb}<button class="info" data-ref="${r.key}" aria-label="Ver referência">i</button></div>
       <div class="ref" id="ref-${r.key}" hidden>${esc(r.ref)}</div>${body}</div>`;
   }).join('');
   for (const ta of $$('[data-dect]')) ta.addEventListener('input', () => { s.decisions[ta.dataset.dect] = { s: 'edit', t: ta.value }; save(); updateConsValues(); });
   updateConsValues(rows); renderSteps();
+  for (const c of $$('#fcards .fc')) c.addEventListener('click', e => { // tocar numa carta mostra a foto desse critério
+    if (e.target.closest('button:not(.pvbtn),textarea,input,select,a,.seg')) return;
+    const r = rows.find(x => x.key === c.dataset.fk); if (!r?.src || !s.photos[r.src]) return;
+    PV.key = r.key; PV.slot = r.src; for (const o of $$('#fcards .fc')) o.classList.toggle('sel', o === c); renderPView();
+  });
+  renderPView(rows);
 }
 function renderConsForm() {
   const s = sess(), el = $('#consForm');
@@ -1816,4 +1872,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, checklist, deckPages, loadFonts, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, checklist, deckPages, loadFonts, PV, renderPView, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };

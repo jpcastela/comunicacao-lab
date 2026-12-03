@@ -312,3 +312,48 @@ dialog::backdrop { background:rgba(0,0,0,.7); }
 .brand .w .mid, .sl .tx .wm .mid { display:inline-block; width:.08em; height:.78em; margin:0 .15em; background:var(--accent); border-radius:.03em; vertical-align:-.04em; }
 .slots-h { grid-column:1/-1; margin-top:14px; display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
 .refsel { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+/* Proposta: painel de fotos ao lado das cartas */
+.pwrap { display:grid; grid-template-columns:minmax(360px, 44%) minmax(0, 1fr); min-width:0; gap:14px; align-items:start; margin-bottom:16px; }
+.pwrap .fcards { grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); margin-bottom:0; }
+.pview { position:sticky; top:calc(var(--hdr) + 64px); background:var(--panel); border-radius:var(--r); padding:12px; display:flex; flex-direction:column; gap:10px; max-height:calc(100vh - var(--hdr) - 160px); min-width:0; }
+.pview .pv-body { display:flex; flex-direction:column; gap:10px; min-height:0; }
+.pv-h { display:flex; align-items:center; gap:8px; padding:0 4px; }
+.pv-h b { font-size:15px; }
+.pv-h .small { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pv-tg { margin-left:auto; min-height:32px; padding:4px 12px; font-size:13px; }
+.pv-tabs { display:flex; flex-wrap:wrap; gap:6px; }
+.pv-tabs button { flex:none; min-height:34px; padding:4px 12px 4px 6px; font-size:12.5px; background:var(--panel2); color:var(--muted); border-radius:999px; display:flex; align-items:center; gap:6px; }
+.pv-tabs button span { display:inline-grid; place-items:center; width:22px; height:22px; border-radius:50%; background:#34343a; color:#fff; font-size:11px; font-weight:700; }
+.pv-tabs button.on { background:#fff; color:var(--ink); }
+.pv-tabs button.on span { background:var(--accent); }
+.pv-img { position:relative; overflow:hidden; border-radius:var(--rs); background:#000; min-height:0; cursor:zoom-in; touch-action:pan-y; display:flex; justify-content:center; }
+.pv-img:not(.zoomed) canvas { max-width:100%; max-height:inherit; width:auto; height:auto; }
+.pv-img.zoomed { display:block; }
+.pv-img canvas { display:block; }
+.pv-img.zoomed { overflow:auto; cursor:grab; touch-action:none; }
+.pview .pv-img { max-height:calc(100vh - var(--hdr) - 330px); }
+.pv-img.big { max-height:calc(100vh - 180px); }
+.pv-f { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.pv-f .sp { flex:1; }
+.pv-f .ghost { min-height:34px; padding:4px 12px; font-size:13px; }
+.pv-dlg { width:min(1400px, 96vw); }
+.fc .pvbtn { min-height:28px; padding:3px 10px; font-size:12px; background:var(--panel2); color:var(--muted); border-radius:999px; }
+.fc .pvbtn:hover { color:#fff; }
+.fc { cursor:default; }
+.fc.sel { box-shadow:inset 0 0 0 2px #fff; }
+@media (max-width:1000px) {
+  .pwrap { grid-template-columns:minmax(0, 1fr); }
+  .pv-tabs { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+  .pview { z-index:15; max-height:none; box-shadow:0 10px 30px rgba(0,0,0,.45); }
+  .pview .pv-img { max-height:28vh; }
+  .pview.min { padding:8px 12px; }
+}
+@media (max-width:760px) { .pview { top:calc(var(--hdr) + 4px); } }
+@media (max-width:760px) {
+  .pview { padding:10px; gap:8px; }
+  .pview .pv-img { max-height:24vh; }
+  .pv-f { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+  .pv-f .seg button { padding:5px 10px; }
+  .pv-f [data-mark] { display:none; }
+  .pv-tabs button { min-height:30px; }
+}
