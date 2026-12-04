@@ -155,6 +155,120 @@ function save() {
 }
 const saveSettings = () => DB.put('settings', 'main', strip(S.settings)).catch(console.error);
 
+// ================= aprendizagem local (nível 1) =================
+// A app aprende com o uso de quem a utiliza, só neste dispositivo (fica nas definições, na IndexedDB; nada sai do navegador):
+//  • pontos: compara os pontos automáticos (comissuras, lábio superior, perfil) com a posição final que o utilizador lhes deu
+//    e, a partir de 3 correções, passa a sugeri-los já corrigidos (correção média, relativa à largura da boca / altura do perfil);
+//  • limiares: regista as decisões (aceitar / editar / ignorar) e, quando um critério é ignorado repetidamente acima do limite,
+//    sugere ajustar esse limite;
+//  • textos: guarda as prescrições editadas e os textos escritos nas considerações, para os oferecer como frases noutros casos.
+const LEARN_MIN = 3, LEARN_KEEP = 40;
+const learnStore = () => { const L = (S.settings.learn ||= {}); L.on ??= true; L.pts ||= {}; L.dec ||= {}; L.txt ||= {}; L.dis ||= {}; return L; };
+let learnSaveT = null;
+const learnSave = () => { clearTimeout(learnSaveT); learnSaveT = setTimeout(saveSettings, 600); };
+const LEARN_FACE = ['C1', 'C2', 'RL', 'SL'], LEARN_LBL = { C1: 'Comissura (1Q)', C2: 'Comissura (2Q)', RL: 'Lábio superior em repouso', SL: 'Lábio superior no sorriso' };
+const learnLbl = k => LEARN_LBL[k] || NEED[k]?.name || k;
+// escala e sentido usados para guardar as correções de forma comparável entre fotos
+function learnFrame(p, slot) {
+  const a = p.auto || {};
+  if (slot.profile) { if (!a.SN || !a.ME) return null; return { sc: dist(a.SN, a.ME) || 1, dir: Math.sign((a.PN?.x ?? 0) - a.ME.x) || 1, D: q => q, O: q => q }; }
+  if (!a.C1 || !a.C2) return null;
+  const D = q => toDisp(q, p), O = q => toOrig(q, p);
+  return { sc: dist(D(a.C1), D(a.C2)) || 1, dir: 1, D, O };
+}
+function learnMean(k) {
+  const L = learnStore(); if (!L.on) return null;
+  const v = Object.values(L.pts[k] || {}); if (v.length < LEARN_MIN) return null;
+  const m = { x: v.reduce((a, s) => a + s[0], 0) / v.length, y: v.reduce((a, s) => a + s[1], 0) / v.length, n: v.length };
+  return Math.hypot(m.x, m.y) < .008 ? null : { x: clamp(m.x, -.2, .2), y: clamp(m.y, -.2, .2), n: m.n };
+}
+// aplica as correções aprendidas aos pontos automáticos ainda não confirmados pelo utilizador
+function learnApply(p, slot, keys) {
+  const f = learnFrame(p, slot); if (!f) return 0;
+  let n = 0;
+  for (const k of keys) {
+    const m = learnMean(k), a = p.auto?.[k]; if (!m || !a || p.moved?.[k]) continue;
+    const q = f.D(a); p.pts[k] = f.O({ x: q.x + m.x * f.sc * f.dir, y: q.y + m.y * f.sc }); n++;
+  }
+  if (n) p.learned = n;
+  return n;
+}
+// regista a diferença entre o ponto automático e a posição final, quando o grupo desse ponto está completo
+function learnPts(s, id) {
+  const L = learnStore(), p = s.photos[id], slot = slotOf(id); if (!L.on || !p?.auto || !p.pts) return;
+  const f = learnFrame(p, slot); if (!f) return;
+  const sid = `${S.c.id}|${s.id}|${id}`; let ch = false;
+  for (const k of Object.keys(p.auto)) {
+    const g = KEY_G[k]; if (!g || !GROUPS[g] || !groupOk(p, g) || !p.pts[k] || p.hid?.[k]) continue;
+    const a = f.D(p.auto[k]), b = f.D(p.pts[k]), v = [+((b.x - a.x) / f.sc * f.dir).toFixed(4), +((b.y - a.y) / f.sc).toFixed(4), Date.now()];
+    const o = (L.pts[k] ||= {}), old = o[sid];
+    if (old && old[0] === v[0] && old[1] === v[1]) continue;
+    o[sid] = v; ch = true;
+    const ids = Object.keys(o); if (ids.length > LEARN_KEEP) ids.sort((x, y) => o[x][2] - o[y][2]).slice(0, ids.length - LEARN_KEEP).forEach(i => delete o[i]);
+  }
+  if (ch) learnSave();
+}
+
+// critérios com um só limite superior: valor medido que é comparado com esse limite
+const LEARN_DEC = {
+  lm: { rule: 'lmMm', step: .5, u: ' mm', v: m => m.lmMm == null ? null : Math.abs(m.lmMm) },
+  pl: { rule: 'plDeg', step: .5, u: '°', v: m => Math.abs(m.plDeg) },
+  cb: { rule: 'cbMax', step: 1, u: '%', v: m => m.cbT },
+  smile: { rule: 'ging', step: .5, u: ' mm', v: m => m.zHidden ? null : m.gingMm },
+  symW: { rule: 'symW', step: .5, u: ' mm', v: m => m.dW == null ? null : Math.abs(m.dW) },
+  symZ: { rule: 'symZ', step: .5, u: ' mm', v: m => m.dZ == null ? null : Math.abs(m.dZ) },
+  symI: { rule: 'symI', step: .5, u: ' mm', v: m => m.dI == null ? null : Math.abs(m.dI) },
+};
+function learnDec(s, r, d) {
+  const L = learnStore(), sp = LEARN_DEC[r?.key]; if (!L.on || !sp || !r.m) return;
+  const v = sp.v(r.m); if (v == null || !isFinite(v)) return;
+  (L.dec[r.key] ||= {})[`${S.c.id}|${s.id}`] = { v: +v.toFixed(2), d, t: Date.now() };
+  learnSave();
+}
+function learnTips() {
+  const L = learnStore(), out = []; if (!L.on) return out;
+  for (const [key, sp] of Object.entries(LEARN_DEC)) {
+    const e = Object.values(L.dec[key] || {}), thr = rule(sp.rule);
+    const ign = e.filter(x => x.d === 'ignore' && x.v >= thr && x.v > .05), keep = e.filter(x => x.d !== 'ignore' && x.v >= thr && x.v > .05);
+    if (ign.length < LEARN_MIN || ign.length < 2 * keep.length || ign.length < (L.dis[key] || 0) + LEARN_MIN) continue;
+    const mx = Math.max(...ign.map(x => x.v)), cand = +(Math.floor(mx / sp.step) * sp.step + sp.step).toFixed(2);
+    if (keep.some(x => x.v < cand)) continue; // subir o limite deixaria de assinalar casos em que quis corrigir
+    const crit = { lm: 'Linha média dentária (desvio)', pl: 'Plano oclusal', cb: 'Corredor bucal', smile: 'Exposição gengival no sorriso', symW: 'Simetria de largura 11/21', symZ: 'Margens cervicais 11/21', symI: 'Bordos incisais 11/21' }[key];
+    const mn = Math.min(...ign.map(x => x.v)), F = v => fmt(v, sp.u === '%' ? 0 : 1) + sp.u;
+    out.push({ key, rule: sp.rule, cand, n: ign.length, lbl: F(cand), txt: `Ignorou «${crit}» em ${ign.length} casos com valores entre ${F(mn)} e ${F(mx)}, acima do limite de ${F(thr)}. Quer subir o limite para ${F(cand)}?` });
+  }
+  return out;
+}
+
+// frases: prescrições editadas («p:<critério>») e textos das considerações («c:<campo>»)
+function learnTxt(slotKey, text) {
+  const L = learnStore(), t = (text || '').trim(); if (!L.on || t.length < 3) return;
+  const o = (L.txt[slotKey] ||= {}), e = (o[t] ||= { n: 0, t: 0 }); e.n++; e.t = Date.now();
+  const ks = Object.keys(o); if (ks.length > 30) ks.sort((a, b) => o[a].n - o[b].n || o[a].t - o[b].t).slice(0, ks.length - 30).forEach(k => delete o[k]);
+  learnSave();
+}
+function learnPhrases(slotKey, exclude = [], min = 1, max = 4) {
+  const L = learnStore(); if (!L.on) return [];
+  const o = L.txt[slotKey] || {}, ex = new Set(exclude.map(x => (x || '').trim()));
+  return Object.entries(o).filter(([t, e]) => e.n >= min && !ex.has(t)).sort((a, b) => b[1].n - a[1].n || b[1].t - a[1].t).slice(0, max).map(([t]) => t);
+}
+const chipTxt = t => esc(t.length > 70 ? t.slice(0, 68) + '…' : t);
+
+function renderLearnPanel() {
+  const el = $('#learnF'); if (!el) return;
+  const L = learnStore();
+  const pts = Object.entries(L.pts).map(([k, o]) => { const n = Object.keys(o).length, m = learnMean(k); return n ? `<li><b>${esc(learnLbl(k))}</b> — ${n} caso${n > 1 ? 's' : ''}${m ? ` · <span class="ok-t">ativo</span>: ${m.x ? `${fmt(Math.abs(m.x) * 100, 0)}% para ${(KEY_G[k] === 'prof' ? (m.x > 0 ? 'a frente' : 'trás') : (m.x > 0 ? 'a direita' : 'a esquerda'))} na imagem` : ''}${m.x && m.y ? ', ' : ''}${m.y ? `${fmt(Math.abs(m.y) * 100, 0)}% para ${m.y > 0 ? 'baixo' : 'cima'}` : ''}` : n < LEARN_MIN ? ` · aprende a partir de ${LEARN_MIN}` : ' · sem correção sistemática'}</li>` : ''; }).join('');
+  const dec = Object.entries(L.dec).map(([k, o]) => { const e = Object.values(o); if (!e.length) return ''; const ig = e.filter(x => x.d === 'ignore').length; return `<li><b>${esc(findLbl(k))}</b> — ${e.length} decis${e.length > 1 ? 'ões' : 'ão'} (${ig} ignorad${ig === 1 ? 'a' : 'as'})</li>`; }).join('');
+  const nt = Object.values(L.txt).reduce((a, o) => a + Object.keys(o).length, 0);
+  el.innerHTML = `<label class="chk"><input type="checkbox" id="learnOn" ${L.on ? 'checked' : ''}> <span>Aprender com o meu uso <small class="muted">(só neste dispositivo; nada sai do navegador)</small></span></label>
+    <div class="lrn"><div><h3>Pontos automáticos</h3>${pts ? `<ul>${pts}</ul>` : '<p class="small muted">Ainda sem correções. Quando ajustar comissuras, lábio superior ou pontos do perfil sugeridos, a app passa a sugeri-los já corrigidos (a partir de 3 casos).</p>'}</div>
+    <div><h3>Limiares</h3>${dec ? `<ul>${dec}</ul>` : '<p class="small muted">Ainda sem decisões registadas. Se ignorar várias vezes o mesmo critério, a app sugere ajustar o limite.</p>'}</div>
+    <div><h3>Frases</h3><p class="small muted">${nt ? `${nt} frase${nt > 1 ? 's' : ''} guardada${nt > 1 ? 's' : ''} a partir das suas edições — aparecem como sugestões nos campos de texto.` : 'Ainda sem frases. Os textos que editar nas propostas e nas considerações passam a aparecer como sugestões.'}</p></div></div>
+    <div class="acts"><button class="danger" data-act="learnReset">Esquecer o que foi aprendido</button></div>`;
+  $('#learnOn', el).onchange = e => { L.on = e.target.checked; saveSettings(); refreshProposta(); };
+}
+const findLbl = k => ({ lm: 'Linha média dentária', pl: 'Plano oclusal', cb: 'Corredor bucal', smile: 'Exposição no sorriso', symW: 'Simetria de largura 11/21', symZ: 'Margens cervicais 11/21', symI: 'Bordos incisais 11/21' }[k] || k);
+
 function newSession(n, prev) {
   return { id: uid(), name: `Prova ${n}`, date: today(), photos: {}, decisions: {}, cons: {}, manual: {},
     cor: prev?.cor || '', dvo: { mode: '', mm: '' }, func: { ...(prev?.func || {}) }, opt: { ...(prev?.opt || {}) }, ref: { ...(prev?.ref || {}) } };
@@ -286,6 +400,8 @@ function setupFace(p, A) {
   const g = toDisp(L(9), p), sn = toDisp(L(2), p), me = toDisp(L(152), p);
   p.thirds = { mid: sn.y - g.y, low: me.y - sn.y };
   p.pts = { ...mouthPts(A.c1, A.c2, L(13), L(14)), ...movedPts(p), ...calPts(p), E: mix(A.a, A.b, .5), F };
+  p.auto = Object.fromEntries(LEARN_FACE.map(k => [k, { ...p.pts[k] }])); // posição dada pela deteção, antes das correções aprendidas
+  learnApply(p, { face: true }, LEARN_FACE);
 }
 function facePlaceholder(p) {
   const P = (x, y) => ({ x: x * p.W, y: y * p.H });
@@ -349,6 +465,8 @@ function suggestProfile(p, img, force = false) {
   const r = profileAuto(img, p.W, p.H); if (!r) return false;
   p.moved ||= {};
   for (const [k, v] of Object.entries(r)) if (force || !p.moved[k]) { p.pts[k] = v; if (force) delete p.moved[k]; }
+  p.auto = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, { ...v }]));
+  learnApply(p, { profile: true }, Object.keys(r));
   p.sug = true; return true;
 }
 
@@ -448,7 +566,7 @@ function findings(s, info = S.c.info) {
   const pick = g => { const a = get('afast', g); if (a.m) return a; const b = get('sorA', g); return b.m ? b : a; };
   const add = (key, crit, field, ref, refShort, r, fn) => {
     const row = { key, crit, field, ref, refShort, src: r.src, todo: r.todo, go: r.go, measured: '', prop: '', sev: 0 };
-    if (r.m) Object.assign(row, fn(r.m, r.m.cal ? '' : '≈'));
+    if (r.m) { Object.assign(row, fn(r.m, r.m.cal ? '' : '≈')); row.m = r.m; }
     rows.push(row);
   };
 
@@ -1199,6 +1317,7 @@ function placeActive(d) {
 let sideRaf = 0;
 function commit(light = false) {
   save(); draw();
+  if (!light && ED.slot) learnPts(sess(), ED.slot);
   if (light) { cancelAnimationFrame(sideRaf); sideRaf = requestAnimationFrame(() => renderSide()); return; }
   renderGuide(); renderSide(); renderPlist(); renderSteps();
 }
@@ -1327,7 +1446,7 @@ function editorAction(a) {
 // ================= passo 4: proposta =================
 function renderProposta() {
   const s = sess(), el = $('[data-step=proposta]'), f = s.func;
-  el.innerHTML = `<div class="pwrap"><aside class="pview" id="pview" aria-label="Fotos do caso"></aside><div class="pcol"><div class="sumchips" id="sumchips"></div><div class="fcards" id="fcards"></div></div></div>
+  el.innerHTML = `<div class="pwrap"><aside class="pview" id="pview" aria-label="Fotos do caso"></aside><div class="pcol"><div id="learnTips"></div><div class="sumchips" id="sumchips"></div><div class="fcards" id="fcards"></div></div></div>
     <div class="card"><h2>Funcional <small>não medido em fotografia</small></h2><div class="grid">
       <label class="fld"><span>Esquema oclusal</span><select data-func="esquema"><option value="">—</option>${ESQUEMAS.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>
       <label class="fld"><span>Guia anterior</span><input type="text" data-func="guia" value="${esc(f.guia || '')}" placeholder="ex.: manter guia atual"></label>
@@ -1339,6 +1458,7 @@ function renderProposta() {
     <details class="card"><summary>Limiares usados nas propostas</summary><div class="grid" id="rulesF"></div>
       <p class="small muted">Por defeito são os critérios clínicos definidos para a ProsthoPlan, mais exigentes do que os limiares de perceção publicados (indicados em cada critério); 0 significa tolerância zero. Pode ajustá-los. A proposta é um apoio à decisão e deve ser sempre validada clinicamente.</p>
       <button data-act="resetRules">Repor valores por defeito</button></details>
+    <details class="card"><summary>O que a app aprendeu consigo</summary><div id="learnF"></div></details>
     <div class="next"><button data-go="marcar">‹ Marcação</button><button class="primary" data-go="exportar">Continuar para exportar ›</button></div>`;
   $('[data-func=esquema]', el).value = f.esquema || '';
   for (const inp of $$('[data-func]', el)) inp.addEventListener(inp.type === 'checkbox' ? 'change' : 'input', () => {
@@ -1351,7 +1471,7 @@ function renderProposta() {
   });
   $('#rulesF').innerHTML = Object.entries(RULES).map(([k, [, l]]) => `<label class="fld"><span>${esc(l)}</span><input type="number" inputmode="decimal" step="0.5" data-rule="${k}" value="${rule(k)}"></label>`).join('');
   for (const inp of $$('[data-rule]', el)) inp.addEventListener('input', () => { S.settings.rules[inp.dataset.rule] = inp.value; saveSettings(); refreshProposta(); });
-  renderConsForm(); refreshProposta();
+  renderConsForm(); refreshProposta(); renderLearnPanel();
 }
 // Painel de fotos no passo Proposta: ver a foto do critério enquanto se valida ou edita a proposta.
 // Modos: sem linhas, linhas e pontos marcados, simulação da posição pretendida (quando existe). Toque na foto para ampliar.
@@ -1423,14 +1543,16 @@ function refreshProposta() {
       body = mv ? `<div class="ms"><span class="mv">${esc(mv[0])}</span><span class="muted">${esc(r.measured.slice(mv[0].length).replace(/^[\s;,:·]+/, ''))}</span></div>` : `<div class="ms"><span class="muted">Medido:</span> ${esc(r.measured)}</div>`;
       if (r.prop && (r.key === 'symZ' || r.key === 'symI')) { const R = s.ref?.[r.key] || ''; body += `<div class="refsel"><span class="small muted">Dente de referência</span><div class="seg" data-reft="${r.key}">${[['', 'Nenhum'], ['11', '11'], ['21', '21']].map(([v, l]) => `<button data-v="${v}" class="${R === v ? 'on' : ''}" aria-pressed="${R === v}">${l}</button>`).join('')}</div></div>`; }
       if (r.prop) body += `<div class="seg" data-dec="${r.key}">${[['accept', 'Aceitar'], ['edit', 'Editar'], ['ignore', 'Ignorar']].map(([v, l]) => `<button data-v="${v}" class="${d === v ? 'on' : ''}">${l}</button>`).join('')}</div>` +
-        (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>`);
+        (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>${(lp => lp.length ? `<div class="chips lchips"><span class="small muted">Usadas antes:</span>${lp.map(t => `<button class="chip learn" data-lp="${r.key}" title="${esc(t)}">${chipTxt(t)}</button>`).join('')}</div>` : '')(learnPhrases('p:' + r.key, [s.decisions[r.key]?.t ?? cap(r.prop)]))}` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>`);
       else body += st === 'warn' ? '<div class="small warn-t">Perto do limite — Manter (avaliar clinicamente)</div>' : '<div class="small ok-t">Dentro da referência — Manter</div>';
     }
     const pvb = r.src && s.photos[r.src] ? `<button class="pvbtn" data-pvk="${r.key}" title="Mostrar a foto ${slotNum(r.src)} no painel">Foto ${slotNum(r.src)}</button>` : '';
     return `<div class="fc ${st}${PV.key === r.key ? ' sel' : ''}" data-fk="${r.key}"><div class="hd"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span><b>${esc(r.crit)}</b>${pvb}<button class="info" data-ref="${r.key}" aria-label="Ver referência">i</button></div>
       <div class="ref" id="ref-${r.key}" hidden>${esc(r.ref)}</div>${body}</div>`;
   }).join('');
-  for (const ta of $$('[data-dect]')) ta.addEventListener('input', () => { s.decisions[ta.dataset.dect] = { s: 'edit', t: ta.value }; save(); updateConsValues(); });
+  for (const ta of $$('[data-dect]')) { ta.addEventListener('input', () => { s.decisions[ta.dataset.dect] = { s: 'edit', t: ta.value }; save(); updateConsValues(); }); ta.addEventListener('change', () => learnTxt('p:' + ta.dataset.dect, ta.value)); }
+  for (const b of $$('[data-lp]')) b.onclick = () => { s.decisions[b.dataset.lp] = { s: 'edit', t: b.title }; save(); refreshProposta(); };
+  renderLearnTips();
   updateConsValues(rows); renderSteps();
   for (const c of $$('#fcards .fc')) c.addEventListener('click', e => { // tocar numa carta mostra a foto desse critério
     if (e.target.closest('button:not(.pvbtn),textarea,input,select,a,.seg')) return;
@@ -1448,7 +1570,7 @@ function renderConsForm() {
     else if (f === 'dvo') w = `<div class="row wr"><select data-dvo="mode" style="flex:2;min-width:160px"><option value="">Usar proposta</option><option>Manter</option><option>Aumentar</option><option>Diminuir</option></select>
       <input type="number" inputmode="decimal" step="0.5" data-dvo="mm" placeholder="mm" value="${esc(s.dvo.mm || '')}" style="flex:1;min-width:80px"></div><div class="small muted" data-dvotxt style="margin-top:4px"></div>`;
     else w = `<div class="fw"><textarea data-cons="${f}" rows="${f === 'notas' ? 3 : 1}"></textarea><button class="reset" data-reset="${f}" title="Repor proposta" hidden>↺</button></div>` +
-      (f === 'notas' ? `<div class="chips" id="phrases"></div>` : '');
+      (f === 'notas' ? `<div class="chips" id="phrases"></div>` : `<div class="chips lchips" data-lfor="${f}" hidden></div>`);
     if (f === 'suporte') return `<div class="lb">${l}<small>critério opcional</small></div><div class="optbox ${s.opt?.suporte ? 'on' : ''}" id="optSup">
       <label class="chk"><input type="checkbox" data-opt-sup ${s.opt?.suporte ? 'checked' : ''}> <span>Incluir o <b>suporte labial</b> nas guidelines para o técnico</span></label>${w}</div>`;
     return `<div class="lb">${l}${f === 'notas' ? '<small>frases rápidas abaixo</small>' : ''}</div><div>${w}</div>`;
@@ -1457,17 +1579,41 @@ function renderConsForm() {
   for (const inp of $$('[data-dvo]', el)) inp.addEventListener('input', () => { s.dvo[inp.dataset.dvo] = inp.value; save(); updateConsValues(); });
   $('[data-cor]', el).addEventListener('input', e => { s.cor = e.target.value; save(); });
   $('[data-opt-sup]', el).addEventListener('change', e => { (s.opt ||= {}).suporte = e.target.checked; $('#optSup').classList.toggle('on', e.target.checked); save(); });
-  for (const ta of $$('[data-cons]', el)) ta.addEventListener('input', () => { const f = ta.dataset.cons; s.manual[f] = true; s.cons[f] = ta.value; save(); $(`[data-reset=${f}]`).hidden = f === 'notas'; });
+  for (const ta of $$('[data-cons]', el)) {
+    ta.addEventListener('input', () => { const f = ta.dataset.cons; s.manual[f] = true; s.cons[f] = ta.value; save(); $(`[data-reset=${f}]`).hidden = f === 'notas'; });
+    ta.addEventListener('change', () => { const f = ta.dataset.cons; if (!s.manual[f]) return; if (f === 'notas') ta.value.split('\n').forEach(l => learnTxt('c:notas', l)); else learnTxt('c:' + f, ta.value); renderLearnChips(); renderPhrases(); });
+  }
   renderPhrases(); updateConsValues();
 }
 let phraseEdit = false;
 function renderPhrases() {
   const el = $('#phrases'); if (!el) return;
+  const ln = phraseEdit ? [] : learnPhrases('c:notas', [...S.settings.phrases, ...(composeCons(sess()).notas || '').split('\n')], 2, 4);
   el.innerHTML = S.settings.phrases.map((t, i) => `<button class="chip" data-phrase="${i}">${phraseEdit ? '✕ ' : '+ '}${esc(t)}</button>`).join('') +
+    ln.map(t => `<button class="chip learn" data-lnote="${esc(t)}" title="Escrita por si em vários casos">+ ${chipTxt(t)}</button>`).join('') +
     `<button class="chip add" data-act="addPhrase">＋ Nova frase</button><button class="chip" data-act="editPhrases">${phraseEdit ? 'Concluir' : 'Editar frases'}</button>`;
+  for (const b of $$('[data-lnote]', el)) b.onclick = () => { const s = sess(), cur = composeCons(s).notas; s.manual.notas = true; s.cons.notas = (cur ? cur.replace(/\s+$/, '') + '\n' : '') + b.dataset.lnote; save(); updateConsValues(); renderPhrases(); };
+}
+function renderLearnChips(vals) {
+  const s = sess(); vals ||= composeCons(s);
+  for (const el of $$('[data-lfor]')) {
+    const f = el.dataset.lfor, list = learnPhrases('c:' + f, [vals[f]]);
+    el.hidden = !list.length;
+    el.innerHTML = list.length ? `<span class="small muted">As suas frases:</span>${list.map(t => `<button class="chip learn" title="${esc(t)}">${chipTxt(t)}</button>`).join('')}` : '';
+    for (const b of $$('button', el)) b.onclick = () => { s.manual[f] = true; s.cons[f] = b.title; save(); const ta = $(`[data-cons=${f}]`); if (ta) ta.value = b.title; updateConsValues(); };
+  }
+}
+function renderLearnTips() {
+  const el = $('#learnTips'); if (!el) return;
+  const tips = learnTips();
+  el.innerHTML = tips.map((t, i) => `<div class="ltip"><div class="small"><b>A app aprendeu consigo</b></div><p>${esc(t.txt)}</p>
+    <div class="acts"><button class="primary" data-ltip="${i}">Subir para ${t.lbl}</button><button data-ltipno="${i}">Agora não</button></div></div>`).join('');
+  for (const b of $$('[data-ltip]', el)) b.onclick = () => { const t = tips[+b.dataset.ltip]; S.settings.rules[t.rule] = String(t.cand); saveSettings(); toast(`Limite atualizado para ${t.lbl}`, 'ok'); renderProposta(); };
+  for (const b of $$('[data-ltipno]', el)) b.onclick = () => { const t = tips[+b.dataset.ltipno]; learnStore().dis[t.key] = t.n; saveSettings(); renderLearnTips(); };
 }
 function updateConsValues(rows) {
   const s = sess(), vals = composeCons(s, rows);
+  renderLearnChips(vals);
   for (const ta of $$('[data-cons]')) { const f = ta.dataset.cons; if (document.activeElement !== ta) ta.value = vals[f] ?? ''; const r = $(`[data-reset=${f}]`); if (r) r.hidden = !s.manual[f] || f === 'notas'; }
   const dt = $('[data-dvotxt]'); if (dt) dt.textContent = `No PowerPoint: «${vals.dvo}»`;
 }
@@ -1819,7 +1965,7 @@ document.addEventListener('click', async e => {
   }
   if (t.closest('[data-reft]')) { const key = t.closest('[data-reft]').dataset.reft, s = sess(); (s.ref ||= {})[key] = t.dataset.v; if (s.decisions[key]?.s === 'edit') delete s.decisions[key]; save(); refreshProposta(); return; }
   if (t.closest('[data-dec]')) { const key = t.closest('[data-dec]').dataset.dec, s = sess(), v = t.dataset.v, r = findings(s).find(x => x.key === key);
-    s.decisions[key] = { s: v, t: s.decisions[key]?.t ?? cap(r?.prop || '') }; save(); refreshProposta(); return; }
+    s.decisions[key] = { s: v, t: s.decisions[key]?.t ?? cap(r?.prop || '') }; learnDec(s, r, v); save(); refreshProposta(); return; }
   switch (d.act) {
     case 'new': return createCase();
     case 'import': return $('#fileCase').click();
@@ -1828,6 +1974,7 @@ document.addEventListener('click', async e => {
     case 'pptx': return exportPptx();
     case 'pdf': return exportPdf();
     case 'caseFile': return exportCaseFile();
+    case 'learnReset': if (await ask('Esquecer tudo o que a app aprendeu consigo neste dispositivo (correções de pontos, decisões e frases)? Os casos não são alterados.', 'Esquecer', true)) { const on = learnStore().on; S.settings.learn = { on }; saveSettings(); renderProposta(); toast('Aprendizagem apagada', 'ok'); } return;
     case 'resetRules': S.settings.rules = {}; saveSettings(); return renderProposta();
     case 'editPhrases': phraseEdit = !phraseEdit; return renderPhrases();
     case 'addPhrase': { const v = await ask('Nova frase rápida para as notas:', 'Guardar', false, ''); if (v && v.trim()) { S.settings.phrases.push(v.trim()); saveSettings(); renderPhrases(); } return; }
@@ -1875,4 +2022,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, checklist, deckPages, loadFonts, PV, renderPView, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, checklist, deckPages, loadFonts, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
