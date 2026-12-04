@@ -512,6 +512,9 @@ function measure(p, slot, s) {
   let l = D.P1, r = D.P2; if (l.x > r.x) [l, r] = [r, l];
   m.plDeg = Math.atan2(r.y - l.y, r.x - l.x) * 180 / Math.PI; // >0: descai para o 2Q
   m.plMm = k(Math.abs(r.y - l.y)); m.plMid = mix(l, r, .5);
+  // altura de cada canino em relação ao nível incisal dos IC (paralelo à bipupilar): permite ver qual dos lados está fora
+  const iRef = p.moved?.I1 && p.moved?.I2 && D.I1 && D.I2 ? { y: (D.I1.y + D.I2.y) / 2, how: 'bordos incisais dos IC' } : p.moved?.M2 && D.M2 ? { y: D.M2.y, how: 'ameia incisal 11/21' } : null;
+  if (iRef) { m.h13 = k(iRef.y - l.y); m.h23 = k(iRef.y - r.y); m.hRef = iRef.how; } // >0: cúspide acima (mais gengival) do nível incisal
   const xs = [D.C1.x, D.D1.x, D.D2.x, D.C2.x].sort((a, b) => a - b), w = xs[3] - xs[0] || 1;
   m.cbR = (xs[1] - xs[0]) / w * 100; m.cbL = (xs[3] - xs[2]) / w * 100; m.cbT = m.cbR + m.cbL;
   m.restMm = k(D.RI.y - D.RL.y);                           // >0: bordo abaixo do lábio superior
@@ -580,11 +583,20 @@ function findings(s, info = S.c.info) {
         prop: parts.join('; '), sev: Math.max(m.lmMm == null ? 0 : ratio(Math.abs(m.lmMm), rule('lmMm')), ratio(Math.abs(m.lmDeg), rule('lmDeg'))) };
     });
 
-  add('pl', 'Plano oclusal', 'plano', 'Inclinação até 2° é aceite; a partir de ≈ 3° é percetível por leigos (Silva et al. 2013).', 'inclinação ≥ 3°', pick('pl'), (m, ap) => {
-    const low = Q(m.plDeg > 0), high = Q(m.plDeg <= 0);
-    return { measured: `${fmt(Math.abs(m.plDeg))}° em relação à bipupilar` + (Math.abs(m.plDeg) >= .05 ? `, descai para o ${low}` : ''),
-      prop: over(Math.abs(m.plDeg), rule('plDeg')) ? `nivelar: subir no ${low} e/ou descer no ${high} (inclinado ${fmt(Math.abs(m.plDeg))}° para o ${low}${m.plMm != null ? `; ${mmS(m.plMm, ap)} entre caninos` : ''})` : '',
-      sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
+  add('pl', 'Plano oclusal', 'plano', 'Inclinação até 2° é aceite; a partir de ≈ 3° é percetível por leigos (Silva et al. 2013). Para identificar o lado a corrigir, a altura de cada cúspide canina é comparada com o nível incisal dos IC (linha paralela à bipupilar): o habitual é a cúspide do canino ficar ao nível do bordo dos IC ou até ≈ 1,5 mm acima (arco do sorriso); critério clínico, ajustável na escolha do lado.', 'inclinação ≥ 3°', pick('pl'), (m, ap) => {
+    const low = Q(m.plDeg > 0), high = Q(m.plDeg <= 0), H = h => `${fmt(Math.abs(h))} mm ${h >= 0 ? 'acima' : 'abaixo'}`;
+    const sideTxt = m.h13 != null && m.h23 != null ? `; 13 ${H(m.h13)} e 23 ${H(m.h23)} do nível incisal dos IC` : '';
+    const measured = `${fmt(Math.abs(m.plDeg))}° em relação à bipupilar` + (Math.abs(m.plDeg) >= .05 ? `, descai para o ${low}` : '') + sideTxt;
+    if (!over(Math.abs(m.plDeg), rule('plDeg'))) return { measured, prop: '', sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
+    const both = `nivelar: subir no ${low} e/ou descer no ${high} (inclinado ${fmt(Math.abs(m.plDeg))}° para o ${low}${m.plMm != null ? `; ${mmS(m.plMm, ap)} entre caninos` : ''})`;
+    const auto = plSideAuto(m), sel = s.ref?.pl || '', side = sel === 'both' ? '' : sel || auto;
+    let prop = both;
+    if (side && m.h13 != null && m.h23 != null) {
+      const W = side === '1Q' ? { q: '1Q', t: '13', h: m.h13 } : { q: '2Q', t: '23', h: m.h23 }, K = side === '1Q' ? { q: '2Q', t: '23', h: m.h23 } : { q: '1Q', t: '13', h: m.h13 };
+      const d = K.h - W.h; // quanto o lado a corrigir tem de subir (>0) ou descer (<0) para ficar ao nível do outro
+      prop = `corrigir o ${W.q}: ${d > 0 ? 'subir' : 'descer'} ${mmS(d, ap)} na zona do ${W.t}, nivelando pelo ${K.q} (o ${K.t} está ${H(K.h)} do nível incisal dos IC; inclinação atual ${fmt(Math.abs(m.plDeg))}°)`;
+    }
+    return { measured, prop, auto, sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
   });
 
   add('cb', 'Corredor bucal', 'corredor', 'Corredores mínimos são preferidos por leigos (Moore et al. 2005); acima de ≈ 15% o sorriso é avaliado como menos atrativo. Não há limite inferior definido na literatura.',
@@ -688,6 +700,14 @@ function findings(s, info = S.c.info) {
   return rows;
 }
 
+// lado do plano oclusal a corrigir: o canino mais afastado da faixa habitual (0 a 1,5 mm acima do nível incisal dos IC)
+const PL_BAND = [0, 1.5];
+function plSideAuto(m) {
+  if (m.h13 == null || m.h23 == null) return '';
+  const dev = h => h < PL_BAND[0] ? PL_BAND[0] - h : h > PL_BAND[1] ? h - PL_BAND[1] : 0, a = dev(m.h13), b = dev(m.h23);
+  if (Math.abs(a - b) < .3) return ''; // sem diferença clara: corrigir dos dois lados
+  return a > b ? '1Q' : '2Q';
+}
 const decision = (s, r) => s.decisions[r.key]?.s || 'accept';
 function decidedText(s, r) {
   if (!r.prop) return '';
@@ -1541,6 +1561,7 @@ function refreshProposta() {
     else {
       const mv = /^(?:≈\s?)?[-+−]?\d+(?:[.,]\d+)?\s?(?:mm|%|°)/.exec(r.measured || '');
       body = mv ? `<div class="ms"><span class="mv">${esc(mv[0])}</span><span class="muted">${esc(r.measured.slice(mv[0].length).replace(/^[\s;,:·]+/, ''))}</span></div>` : `<div class="ms"><span class="muted">Medido:</span> ${esc(r.measured)}</div>`;
+      if (r.prop && r.key === 'pl' && r.m?.h13 != null) { const R = s.ref?.pl || ''; body += `<div class="refsel"><span class="small muted">Lado a corrigir</span><div class="seg" data-reft="pl">${[['', `Automático${r.auto ? ` (${r.auto})` : ''}`], ['1Q', '1Q'], ['2Q', '2Q'], ['both', 'Ambos']].map(([v, l]) => `<button data-v="${v}" class="${R === v ? 'on' : ''}" aria-pressed="${R === v}">${l}</button>`).join('')}</div></div>`; }
       if (r.prop && (r.key === 'symZ' || r.key === 'symI')) { const R = s.ref?.[r.key] || ''; body += `<div class="refsel"><span class="small muted">Dente de referência</span><div class="seg" data-reft="${r.key}">${[['', 'Nenhum'], ['11', '11'], ['21', '21']].map(([v, l]) => `<button data-v="${v}" class="${R === v ? 'on' : ''}" aria-pressed="${R === v}">${l}</button>`).join('')}</div></div>`; }
       if (r.prop) body += `<div class="seg" data-dec="${r.key}">${[['accept', 'Aceitar'], ['edit', 'Editar'], ['ignore', 'Ignorar']].map(([v, l]) => `<button data-v="${v}" class="${d === v ? 'on' : ''}">${l}</button>`).join('')}</div>` +
         (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>${(lp => lp.length ? `<div class="chips lchips"><span class="small muted">Usadas antes:</span>${lp.map(t => `<button class="chip learn" data-lp="${r.key}" title="${esc(t)}">${chipTxt(t)}</button>`).join('')}</div>` : '')(learnPhrases('p:' + r.key, [s.decisions[r.key]?.t ?? cap(r.prop)]))}` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>`);
