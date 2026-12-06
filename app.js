@@ -1756,6 +1756,16 @@ function drawWordmark(sf, x, y, sz) {
   sf.text([{ t: 'Plan', c: DK.WHITE }, { t: '.', c: DK.ACC }], x + w1 + 2 * gap + bw, y, em * 4, em * 1.3, { size: sz, bold: wt });
 }
 
+// Logótipo da clínica (carregado no passo Exportar; guardado nas definições deste dispositivo)
+const brandLogo = () => S.settings.brand?.logo ? S.settings.brand : null;
+function drawLogo(sf, x, y, w, h, align = 'right') { // desenha dentro da caixa, sem deformar; devolve a largura ocupada
+  const b = brandLogo(); if (!b) return 0;
+  const pad = b.plate ? Math.min(w, h) * .12 : 0, k = Math.min((w - 2 * pad) / b.w, (h - 2 * pad) / b.h), lw = b.w * k, lh = b.h * k;
+  const bw = lw + 2 * pad, bx = align === 'right' ? x + w - bw : x, by = y + (h - lh - 2 * pad) / 2;
+  if (b.plate) sf.rect(bx, by, bw, lh + 2 * pad, { fill: 'FFFFFF' });
+  sf.image(b.logo, bx + pad, by + pad, lw, lh, 'Logótipo da clínica');
+  return bw;
+}
 function drawPage(sf, pg, n, N, s, o, ctx) {
   const { SW, SH, M } = DK;
   sf.page();
@@ -1766,13 +1776,15 @@ function drawPage(sf, pg, n, N, s, o, ctx) {
   };
   const chrome = cap => {
     drawWordmark(sf, M, .3, 22);
-    sf.text(cap, M + 3.1, .4, SW - 2 * M - 3.1, .3, { size: 12, color: DK.GREY, align: 'right' });
+    const lw = drawLogo(sf, SW - M - 1.9, .26, 1.9, .5), cw = SW - 2 * M - 3.1 - (lw ? lw + .3 : 0);
+    sf.text(cap, M + 3.1, .4, cw, .3, { size: 12, color: DK.GREY, align: 'right' });
     sf.line(M, .9, SW - M, .9, DK.RULE, .75); sf.rect(M, .885, .9, .035, { fill: DK.ACC });
     footer();
   };
   if (pg.kind === 'cover') {
     const c = coverLines(s, o);
     sf.rect(0, 0, .16, SH, { fill: DK.ACC });
+    drawLogo(sf, SW - M - 3.4, .5, 3.4, 1.35);
     drawWordmark(sf, M + .15, 1.2, 72);
     sf.text(sf.tag || DK.TAG, M + .2, 2.55, 9, .4, { size: 17, color: DK.GREY });
     sf.text('PEDIDO AO LABORATÓRIO', M + .2, 3.85, 9, .3, { size: 12, bold: true, color: DK.ACC });
@@ -1849,7 +1861,7 @@ function pdfSurface() {
       doc.rect(x, y, w, h, o.fill && o.line ? 'FD' : o.fill ? 'F' : 'S');
     },
     line(x1, y1, x2, y2, col, pt) { doc.setDrawColor(...rgb(col)); doc.setLineWidth(pt / 72); doc.line(x1, y1, x2, y2); },
-    image(data, x, y, w, h) { doc.addImage(data, 'JPEG', x, y, w, h, undefined, 'FAST'); },
+    image(data, x, y, w, h) { doc.addImage(data, /^data:image\/png/.test(data) ? 'PNG' : 'JPEG', x, y, w, h, undefined, 'FAST'); },
     item(label, val, x, y, w, h, o = {}) { // rótulo a negrito sublinhado + valor, com quebra de linha
       const sz = o.size || 12, lh = lhIn(sz), asc = sz / 72 * .9, L = pdfT(label), V = pdfT(val);
       font(sz, true); doc.setTextColor(255, 255, 255); doc.text(L, x, y + asc);
@@ -1865,6 +1877,21 @@ function pdfSurface() {
 function buildPres(s, o) { const sf = pptxSurface(); renderDeck(sf, s, o); return sf.pres; }
 function buildPdf(s, o) { const sf = pdfSurface(); renderDeck(sf, s, o, { maxW: 2200 }); return sf.doc; }
 
+// Lê o logótipo (PNG, JPG, WEBP ou SVG), corta as margens transparentes, reduz para ≤ 900 px e deteta se é escuro
+async function prepLogo(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    let W = img.naturalWidth || 600, H = img.naturalHeight || 300; const k0 = Math.min(1, 1600 / Math.max(W, H)); W = Math.round(W * k0); H = Math.round(H * k0);
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.drawImage(img, 0, 0, W, H);
+    const d = x.getImageData(0, 0, W, H).data; let x0 = W, y0 = H, x1 = -1, y1 = -1, alpha = false, lum = 0, n = 0;
+    for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) { const i = (yy * W + xx) * 4, a = d[i + 3]; if (a < 250) alpha = true; if (a > 16) { if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy; } if (a > 128) { lum += (.2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]) / 255; n++; } }
+    if (x1 < 0) throw new Error('imagem vazia');
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1, k = Math.min(1, 900 / Math.max(cw, ch)), o = document.createElement('canvas');
+    o.width = Math.round(cw * k); o.height = Math.round(ch * k); o.getContext('2d').drawImage(c, x0, y0, cw, ch, 0, 0, o.width, o.height);
+    return { logo: o.toDataURL('image/png'), w: o.width, h: o.height, plate: alpha && n > 0 && lum / n < .35 };
+  } finally { URL.revokeObjectURL(url); }
+}
 function renderExportar() {
   const s = sess(), o = S.settings.exp, el = $('[data-step=exportar]');
   const draw = () => {
@@ -1874,17 +1901,24 @@ function renderExportar() {
       <p class="small muted">As fotos seguem a ordem do protocolo. As de sorriso máximo e com afastadores vão em duplicado: sem linhas e com a bipupilar e a linha média facial.</p>
       <label class="chk"><input type="checkbox" data-opt="marks" ${o.marks ? 'checked' : ''}> Incluir as restantes marcações (linha média dentária, plano oclusal, corredor bucal, proporções dentárias e perfil)</label>
       <label class="chk sub"><input type="checkbox" data-opt="sim" ${o.sim ? 'checked' : ''} ${o.marks ? '' : 'disabled'}> Incluir diapositivos de simulação (posição alvo sobre a foto)</label>
+      <div class="brandup"><div class="bprev${S.settings.brand?.plate ? ' plate' : ''}">${brandLogo() ? `<img src="${brandLogo().logo}" alt="Logótipo da clínica">` : '<span class="small muted">Sem logótipo</span>'}</div>
+        <div><b>Logótipo da clínica</b><p class="small muted" style="margin:4px 0 8px">Aparece na capa e no cabeçalho de cada página do PowerPoint e do PDF. Um PNG ou SVG com fundo transparente fica melhor.</p>
+        <div class="acts" style="margin:0"><button data-blogo>${brandLogo() ? 'Trocar logótipo' : 'Carregar logótipo'}</button>${brandLogo() ? '<button data-blogorm>Remover</button>' : ''}</div>
+        ${brandLogo() ? `<label class="chk"><input type="checkbox" data-bplate ${S.settings.brand.plate ? 'checked' : ''}> <span>Mostrar sobre fundo branco <small class="muted">(para logótipos escuros, que não se veem no fundo preto)</small></span></label>` : ''}</div></div>
       <label class="chk"><input type="checkbox" data-opt="anon" ${o.anon ? 'checked' : ''}> Anonimizar: código em vez do nome e barra nos olhos</label>
       <div class="acts"><button class="primary" data-act="pptx" ${miss.length ? 'disabled' : ''}>Exportar PowerPoint</button><button class="primary" data-act="pdf" ${miss.length ? 'disabled' : ''}>Exportar PDF</button><button data-act="caseFile">Exportar ficheiro do caso</button></div>
       <p class="small muted">As fotografias são processadas apenas neste dispositivo; ao exportar, os metadados das fotos (EXIF, localização) são removidos.</p></div>
       <div class="card"><h2>Pré-visualização <small>${pages.length} diapositivos · o PDF é igual</small></h2><div class="slides" id="slides"></div></div>
       <div class="next"><button data-go="proposta">‹ Proposta</button></div>`;
     for (const inp of $$('[data-opt]', el)) inp.onchange = () => { o[inp.dataset.opt] = inp.checked; saveSettings(); draw(); };
+    $('[data-blogo]', el).onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/png,image/jpeg,image/webp,image/svg+xml'; f.onchange = async () => { if (!f.files[0]) return; try { S.settings.brand = await prepLogo(f.files[0]); saveSettings(); toast('Logótipo guardado', 'ok'); draw(); } catch (e) { console.error(e); toast('Não foi possível ler essa imagem', 'bad'); } }; f.click(); };
+    $('[data-blogorm]', el)?.addEventListener('click', () => { delete S.settings.brand; saveSettings(); draw(); });
+    $('[data-bplate]', el)?.addEventListener('change', e => { S.settings.brand.plate = e.target.checked; saveSettings(); draw(); });
     const wrap = $('#slides'), K = { plain: '', ref: 'bipupilar + LM', lines: 'marcações', sim: 'simulação' };
     pages.forEach((it, n) => {
       const d = document.createElement('div'); d.className = 'sl';
       if (it.kind === 'photo') { const c = renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
-      else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover"><span class="wm">Prostho<span class="mid"></span>Plan<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
+      else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover">${brandLogo() ? `<img class="blogo${brandLogo().plate ? ' plate' : ''}" src="${brandLogo().logo}" alt="">` : ''}<span class="wm">Prostho<span class="mid"></span>Plan<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
       else d.innerHTML = `<div class="tx"><b>Guidelines${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div>• <u style="text-decoration-color:#ff4f12"><b style="display:inline;font-size:inherit">${esc(b.it.l)}:</b></u> ${esc(b.it.v)}</div>`).join('')}</div>`;
       d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
     });
@@ -2043,4 +2077,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, checklist, deckPages, loadFonts, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
