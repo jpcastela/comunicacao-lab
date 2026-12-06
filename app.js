@@ -23,9 +23,9 @@ const SLOTS = [
   { id: 'entre', t: 'Face — repouso / boca semiaberta', d: 'posição do bordo incisal do IC', face: true, exp: 'semi', groups: ['rest'] },
   { id: 'sorA', t: 'Face — sorriso máximo', d: 'margem cervical do IC e corredores bucais', face: true, exp: 'sorriso', lines: true, groups: ['lm', 'pl', 'cb', 'smile'] },
   { id: 'afast', t: 'Face — com afastadores, dentes em oclusão', d: 'linha média, plano oclusal e proporções dentárias', face: true, exp: 'afast', lines: true, groups: ['lm', 'pl', 'teeth'] },
-  { id: 'cuRep', t: 'Close-up — repouso' },
-  { id: 'cuSor', t: 'Close-up — sorriso' },
-  { id: 'ioF', t: 'Intraoral — frontal' },
+  { id: 'cuRep', t: 'Close-up — repouso', alignTo: ['entre', 'rep'] },
+  { id: 'cuSor', t: 'Close-up — sorriso', alignTo: ['sorA', 'afast'] },
+  { id: 'ioF', t: 'Intraoral — frontal', alignTo: ['afast', 'sorA'] },
   { id: 'ioE', t: 'Intraoral — lateral esquerda' },
   { id: 'ioD', t: 'Intraoral — lateral direita' },
   { id: 'pRep', t: 'Perfil direito — boca fechada', d: 'suporte labial: ângulo nasolabial e linha E', profile: true, exp: 'perfilD', lines: true, groups: ['prof'] },
@@ -492,6 +492,94 @@ function mmpxOf(p, slot, s) {
   return null;
 }
 
+// ================= orientação dos close-ups e intraoral frontal pela foto extraoral =================
+// A foto extraoral é nivelada pela bipupilar. O close-up é procurado dentro da zona da boca dessa foto
+// (correlação cruzada normalizada sobre rotação, escala e posição); o ângulo encontrado transfere o nivelamento.
+const AL_V = 1, AL_MIN = 0.5; // versão do método; correlação mínima para aceitar
+const alignRef = (s, slot) => slot.alignTo.find(id => { const r = s.photos[id]; return r && imgOf(s, id) && r.det === 'ok' && r.pts?.C1 && r.pts?.C2; }) || '';
+function alignRot(s, p, slot) { // rotação efetiva = ângulo relativo à foto de referência + nivelamento atual dessa foto + ajuste manual
+  const ref = p.al?.ok && p.al.slot === slot.id ? s.photos[p.al.ref] : null;
+  p.rot = (ref ? p.al.rel + (ref.rot || 0) : 0) + (p.al?.slot === slot.id ? p.al.adj || 0 : 0);
+  return p.rot;
+}
+function grayOf(draw, w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.imageSmoothingQuality = 'high'; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); draw(ctx);
+  const d = ctx.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) g[i] = d[i * 4] * .299 + d[i * 4 + 1] * .587 + d[i * 4 + 2] * .114;
+  return g;
+}
+function shrink(img, W, H, w) { const c = document.createElement('canvas'); c.width = w; c.height = Math.max(1, Math.round(H * w / W)); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height); return c; }
+function integ(R, w, h, sq) { const I = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { const v = R[y * w + x]; row += sq ? v * v : v; I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + row; } } return I; }
+// melhor correlação do modelo T (tw×th) dentro de R (rw×rh), nas posições do intervalo dado
+function nccBest(R, I1, I2, rw, rh, T, tw, th, x0 = 0, x1 = rw - tw, y0 = 0, y1 = rh - th) {
+  const n = tw * th; let mt = 0; for (let i = 0; i < n; i++) mt += T[i]; mt /= n;
+  const Tz = new Float32Array(n); let st = 0; for (let i = 0; i < n; i++) { Tz[i] = T[i] - mt; st += Tz[i] * Tz[i]; }
+  if (st < n * 4) return { sc: -1 }; // modelo sem contraste
+  const W1 = rw + 1, box = (I, x, y) => I[(y + th) * W1 + x + tw] - I[y * W1 + x + tw] - I[(y + th) * W1 + x] + I[y * W1 + x];
+  let best = { sc: -1, x: 0, y: 0 };
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(rw - tw, x1); y1 = Math.min(rh - th, y1);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    let sx = 0; for (let j = 0; j < th; j++) { const ro = (y + j) * rw + x, to = j * tw; for (let i = 0; i < tw; i++) sx += R[ro + i] * Tz[to + i]; }
+    const s1 = box(I1, x, y), vr = box(I2, x, y) - s1 * s1 / n; if (vr <= 1e-6) continue;
+    const sc = sx / Math.sqrt(st * vr); if (sc > best.sc) best = { sc, x, y };
+  }
+  return best;
+}
+async function alignMatch(refImg, refP, cImg, cP) {
+  const c1 = refP.pts.C1, c2 = refP.pts.C2, mw = dist(c1, c2), mc = mix(c1, c2, .5);
+  const box = { x: mc.x - 2 * mw, y: mc.y - 1.6 * mw, w: 4 * mw, h: 3.2 * mw }; // zona da boca na foto extraoral (sem rodar)
+  const small = shrink(cImg, cP.W, cP.H, 400), ar = cP.H / cP.W;
+  const level = (RW, angs, fs, win) => {
+    const RH = Math.round(RW * box.h / box.w), k = RW / box.w;
+    const R = grayOf(x => x.drawImage(refImg, box.x, box.y, box.w, box.h, 0, 0, RW, RH), RW, RH), I1 = integ(R, RW, RH, false), I2 = integ(R, RW, RH, true);
+    let best = { sc: -1 };
+    for (const a of angs) for (const f of fs) {
+      const Wt = f * RW, tw = Math.round(.6 * Wt), th = Math.round(.6 * Wt * ar); if (tw < 8 || th < 8 || tw >= RW || th >= RH) continue;
+      const T = grayOf(x => { x.translate(tw / 2, th / 2); x.rotate(a); x.drawImage(small, -Wt / 2, -Wt * ar / 2, Wt, Wt * ar); }, tw, th);
+      const w0 = win ? { x0: Math.floor(win.cx * k - tw / 2 - win.r), x1: Math.ceil(win.cx * k - tw / 2 + win.r), y0: Math.floor(win.cy * k - th / 2 - win.r), y1: Math.ceil(win.cy * k - th / 2 + win.r) } : {};
+      const b = nccBest(R, I1, I2, RW, RH, T, tw, th, w0.x0, w0.x1, w0.y0, w0.y1);
+      if (b.sc > best.sc) best = { sc: b.sc, a, f, cx: (b.x + tw / 2) / k, cy: (b.y + th / 2) / k }; // centro em px da zona, à escala original
+    }
+    return best;
+  };
+  const D = Math.PI / 180, rng = (a, b, st) => { const o = []; for (let v = a; v <= b + 1e-9; v += st) o.push(v); return o; };
+  const fs0 = rng(0, 9, 1).map(i => .25 * Math.pow(4, i / 9)); // o close-up ocupa 25% a 100% da largura da zona
+  let b = null;
+  for (const a of rng(-16, 16, 2)) { const r = level(96, [a * D], fs0); if (!b || r.sc > b.sc) b = r; await new Promise(requestAnimationFrame); }
+  const fine = level(240, rng(b.a / D - 1.5, b.a / D + 1.5, .25).map(v => v * D), rng(-2, 2, 1).map(i => b.f * Math.pow(1.04, i)), { cx: b.cx, cy: b.cy, r: 8 });
+  if (fine.sc > b.sc - .05) b = fine;
+  return { sc: b.sc, ang: b.a, map: { x: box.x + b.cx, y: box.y + b.cy, s: b.f * box.w / cP.W } }; // map: centro do close-up na foto de referência e escala
+}
+// Procura a orientação das fotos que dependem de uma foto extraoral; devolve quantas mudaram
+async function autoAlign(s, force = null) {
+  let n = 0;
+  for (const slot of SLOTS.filter(o => o.alignTo)) {
+    const p = s.photos[slot.id], img = imgOf(s, slot.id); if (!p || !img) continue;
+    const rid = alignRef(s, slot), ref = s.photos[rid];
+    const fresh = p.al && p.al.v === AL_V && p.al.slot === slot.id && p.al.ref === rid && p.al.refAdded === ref?.added && p.al.added === p.added;
+    if (fresh && force !== slot.id) continue;
+    const adj = p.al?.slot === slot.id ? p.al.adj || 0 : 0;
+    if (!rid) { p.al = { v: AL_V, slot: slot.id, ref: '', added: p.added, ok: false, adj }; n++; continue; }
+    try {
+      const r = await alignMatch(imgOf(s, rid), ref, img, p);
+      // a correspondência encontra o ângulo a que o close-up tem de rodar para coincidir com a foto de referência tal como foi tirada
+      p.al = { v: AL_V, slot: slot.id, ref: rid, refAdded: ref.added, added: p.added, ok: r.sc >= AL_MIN, sc: +r.sc.toFixed(3), rel: -r.ang, map: r.map, adj: force === slot.id ? 0 : adj };
+    } catch (e) { console.error(e); p.al = { v: AL_V, slot: slot.id, ref: rid, refAdded: ref.added, added: p.added, ok: false, adj }; }
+    alignRot(s, p, slot); n++;
+  }
+  if (n) save();
+  return n;
+}
+function alignTxt(s, p, slot) {
+  if (!p.al || p.al.slot !== slot.id) return ['info', 'A procurar a orientação pela foto extraoral…'];
+  const deg = fmt((p.rot || 0) * 180 / Math.PI), man = Math.abs(p.al.adj || 0) > 1e-4;
+  if (p.al.ok) return ['ok', `Orientada pela foto ${slotNum(p.al.ref)} (${slotOf(p.al.ref).t.replace('Face — ', '')}): rodada ${deg}°${man ? ', com ajuste manual' : ''}`];
+  if (!p.al.ref) return ['warn', `Sem foto extraoral de referência com a face detetada (${slot.alignTo.map(slotNum).join(' ou ')})${man ? ` — orientação manual ${deg}°` : ''}`];
+  return ['warn', `Não foi possível encontrar este enquadramento na foto ${slotNum(p.al.ref)}${man ? ` — orientação manual ${deg}°` : ' — ajuste a orientação à mão'}`];
+}
+
 // ================= medições =================
 function measure(p, slot, s) {
   const sc = mmpxOf(p, slot, s), mm = sc?.mm ?? null, k = v => mm ? v * mm : null;
@@ -791,7 +879,7 @@ function funcLines(s) {
 
 // ================= desenho =================
 function drawLeveled(ctx, img, p, slot) {
-  if (slot.face && p.rot) { ctx.save(); ctx.translate(p.W / 2, p.H / 2); ctx.rotate(-p.rot); ctx.drawImage(img, -p.W / 2, -p.H / 2, p.W, p.H); ctx.restore(); }
+  if ((slot.face || slot.alignTo) && p.rot) { ctx.save(); ctx.translate(p.W / 2, p.H / 2); ctx.rotate(-p.rot); ctx.drawImage(img, -p.W / 2, -p.H / 2, p.W, p.H); ctx.restore(); }
   else ctx.drawImage(img, 0, 0, p.W, p.H);
 }
 function txt(ctx, s, x, y, col, size, align = 'left') {
@@ -904,6 +992,7 @@ function drawSim(ctx, p, slot, s, D, o) {
 function renderPhoto(s, id, mode = 'plain', o = {}) {
   const p = s.photos[id], img = imgOf(s, id), slot = slotOf(id);
   if (!p || !img) return null;
+  if (slot.alignTo) alignRot(s, p, slot);
   const k = o.maxW ? Math.min(1, o.maxW / p.W) : 1, c = document.createElement('canvas');
   c.width = Math.round(p.W * k); c.height = Math.round(p.H * k);
   const ctx = c.getContext('2d'); ctx.fillStyle = o.bg || PHOTO_BG; ctx.fillRect(0, 0, c.width, c.height); ctx.scale(k, k); ctx.imageSmoothingQuality = 'high';
@@ -1066,6 +1155,7 @@ function renderCaso() {
 
 // ================= passo 2: fotos =================
 function renderFotos() {
+  setTimeout(alignLater, 0); // casos antigos: orientar os close-ups que ainda não foram orientados
   const el = $('[data-step=fotos]');
   el.innerHTML = `<div class="drop" id="drop"><b>${coarse ? 'Adicione as fotografias do protocolo' : 'Arraste as fotografias para aqui'}</b>
       <div style="margin-top:10px"><button class="primary" data-act="pick">${coarse ? 'Escolher ou tirar fotos' : 'Escolher fotos'}</button></div>
@@ -1112,6 +1202,7 @@ function renderSlots() {
       if (p.how === 'auto') tags.push('<span class="tag acc">reconhecida</span>');
       else if (p.how === 'ordem') tags.push('<span class="tag">pela ordem</span>');
       if (slot.groups) { const left = needKeys(slot).filter(k => !p.moved?.[k]).length; tags.push(left ? `<span class="tag warn">${left} ponto${left > 1 ? 's' : ''} por marcar</span>` : '<span class="tag ok">marcada ✓</span>'); }
+      if (slot.alignTo) { const [k] = alignTxt(s, p, slot); tags.push(k === 'ok' ? '<span class="tag ok">orientada ✓</span>' : k === 'warn' ? `<span class="tag warn">${Math.abs(p.al?.adj || 0) > 1e-4 ? 'orientação manual' : 'orientar à mão'}</span>` : '<span class="tag">a orientar…</span>'); }
       if (warns.length) tags.push(`<span class="tag warn">⚠ ${esc(warns[0][1])}${warns.length > 1 ? ` (+${warns.length - 1})` : ''}</span>`);
     }
     const cp = document.createElement('div'); cp.className = 'cp';
@@ -1247,18 +1338,34 @@ async function removePhoto(id) {
   if (!await ask(`Remover a foto «${slotOf(id).t}» desta prova?`, 'Remover', true)) return;
   delete s.photos[id]; S.imgs.delete(bk(s.id, id)); await DB.del('blobs', bk(s.id, id)); ED.slot = null; save(); afterPhotos();
 }
-function afterPhotos() { renderSlots(); renderSteps(); }
+function afterPhotos() { renderSlots(); renderSteps(); alignLater(); }
+const alignLater = () => autoAlign(sess()).then(n => { if (n && $('#slots')) renderSlots(); }).catch(e => console.error(e));
 function photoSheet(id) {
   const s = sess(), p = s.photos[id], slot = slotOf(id), q = qualityOf(p, slot);
   openDlg(`<div class="dlg"><div class="dlg-h"><b>${slotNum(id)}. ${esc(slot.t)}</b><button class="ghost" data-x aria-label="Fechar">✕</button></div>
     <div class="sheet-img"></div>
     ${q.length ? `<ul class="warns">${q.map(([k, t]) => `<li class="${k}">${esc(t)}</li>`).join('')}</ul>` : '<p class="small ok-t">✓ Sem avisos de qualidade</p>'}
+    ${slot.alignTo ? '<div class="alnbox"></div>' : ''}
     <p class="small muted" style="margin:0">${esc(p.name || '')} · ${p.W}×${p.H} px</p>
     <div class="acts">${slot.groups ? '<button class="primary" data-a="mark">Marcar pontos</button>' : ''}
       <button data-a="replace">Substituir</button>
       <select data-a="move" aria-label="Mover para"><option value="">Mover para…</option>${SLOTS.filter(o => o.id !== id).map(o => `<option value="${o.id}">${slotNum(o.id)}. ${esc(o.t)}${s.photos[o.id] ? ' (trocar)' : ''}</option>`).join('')}</select>
       <button class="danger" data-a="remove">Remover</button></div></div>`);
-  const cv = renderPhoto(s, id, slot.lines ? 'lines' : 'plain', { maxW: 1100 }); if (cv) $('.sheet-img', dlg).append(cv);
+  const paint = () => { const cv = renderPhoto(s, id, slot.lines ? 'lines' : 'plain', { maxW: 1100 }); $('.sheet-img', dlg).replaceChildren(...(cv ? [cv] : [])); };
+  paint();
+  if (slot.alignTo) { // orientação pela foto extraoral, com ajuste manual
+    const box = $('.alnbox', dlg), base = () => alignRot(s, p, slot) - (p.al?.slot === id ? p.al.adj || 0 : 0);
+    const ui = () => { const [k, t] = alignTxt(s, p, slot), deg = (p.rot || 0) * 180 / Math.PI;
+      box.innerHTML = `<div class="small ${k === 'ok' ? 'ok-t' : k === 'warn' ? 'warn-t' : 'muted'}">${esc(t)}</div>
+        <label class="fld"><span>Orientação: ${fmt(deg)}°</span><input type="range" min="-20" max="20" step="0.1" value="${deg.toFixed(1)}" data-al></label>
+        <div class="row wr"><button data-a="realign">Orientar de novo pela foto extraoral</button>${Math.abs(p.al?.adj || 0) > 1e-4 ? '<button data-a="alreset">Retirar ajuste manual</button>' : ''}</div>`;
+      $('[data-al]', box).oninput = e => { p.al ||= { v: AL_V, slot: id, ref: '', added: p.added, ok: false }; p.al.adj = parseFloat(e.target.value) * Math.PI / 180 - base(); alignRot(s, p, slot); paint(); $('span', $('[data-al]', box).parentNode).textContent = `Orientação: ${e.target.value.replace('.', ',')}°`; };
+      $('[data-al]', box).onchange = () => { save(); ui(); renderSlots(); };
+      $('[data-a=realign]', box).onclick = async e => { e.target.disabled = true; e.target.textContent = 'A procurar…'; await autoAlign(s, id); paint(); ui(); renderSlots(); };
+      $('[data-a=alreset]', box)?.addEventListener('click', () => { p.al.adj = 0; alignRot(s, p, slot); save(); paint(); ui(); renderSlots(); });
+    };
+    ui();
+  }
   $('[data-x]', dlg).onclick = () => dlg.close();
   $('[data-a=mark]', dlg)?.addEventListener('click', () => { dlg.close(); openMark(id); });
   $('[data-a=replace]', dlg).onclick = () => { dlg.close(); pickFor(id); };
@@ -2158,4 +2265,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
