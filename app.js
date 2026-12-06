@@ -1875,7 +1875,20 @@ function pdfSurface() {
   };
 }
 function buildPres(s, o) { const sf = pptxSurface(); renderDeck(sf, s, o); return sf.pres; }
-function buildPdf(s, o) { const sf = pdfSurface(); renderDeck(sf, s, o, { maxW: 2200 }); return sf.doc; }
+function buildPdf(s, o) {
+  const sf = pdfSurface(); renderDeck(sf, s, o, { maxW: 2200 });
+  // identificação do documento (sem dados do paciente): os antivírus desconfiam menos de PDF com autor/criador declarados
+  sf.doc.setProperties({ title: 'ProsthoPlan — pedido ao laboratório', subject: 'Comunicação clínica → laboratório', creator: 'ProsthoPlan', author: 'ProsthoPlan' });
+  return sf.doc;
+}
+// O jsPDF põe sempre no catálogo uma ação de abertura (/OpenAction, só «abrir na página 1 à largura»). É inofensiva, mas
+// alguns antivírus contam-na como sinal de risco; troca-se por espaços do mesmo tamanho, para não mexer nos índices do PDF.
+function pdfBlob(doc) {
+  const raw = doc.output(), m = raw.match(/\/OpenAction \[\d+ 0 R \/\w+(?: null)?\]/);
+  const out = m ? raw.replace(m[0], ' '.repeat(m[0].length)) : raw, u = new Uint8Array(out.length);
+  for (let i = 0; i < out.length; i++) u[i] = out.charCodeAt(i) & 255;
+  return new Blob([u], { type: 'application/pdf' });
+}
 
 // Lê o logótipo (PNG, JPG, WEBP ou SVG), corta as margens transparentes, reduz para ≤ 900 px e deteta se é escuro
 async function prepLogo(file) {
@@ -1939,7 +1952,7 @@ async function exportPdf() {
   const s = sess(), o = S.settings.exp, btn = $('[data-act=pdf]'); if (btn) { btn.disabled = true; btn.textContent = 'A exportar…'; }
   try {
     await loadFonts(); const doc = buildPdf(s, o);
-    if (await saveFile(doc.output('blob'), fileBase(s, o) + '.pdf')) toast('PDF exportado', 'ok');
+    if (await saveFile(pdfBlob(doc), fileBase(s, o) + '.pdf')) toast('PDF exportado', 'ok');
   } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'bad'); }
   if (btn) { btn.disabled = false; btn.textContent = 'Exportar PDF'; }
 }
@@ -2077,4 +2090,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, pdfBlob, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
