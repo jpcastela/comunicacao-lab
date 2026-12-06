@@ -1704,10 +1704,11 @@ function pvFull(rows) {
   };
   const step = d => show(ids[(ids.indexOf(PV.slot) + d + ids.length) % ids.length]);
   for (const b of $$('[data-pvn]', dlg)) b.onclick = () => step(+b.dataset.pvn);
-  const big = $('#pvBig', dlg); let sw = null; // deslizar para o lado também muda de foto (quando não está ampliada)
+  const big = $('#pvBig', dlg); let sw = null, swT = 0;
+  big.addEventListener('click', ev => { if (Date.now() - swT < 500) ev.stopImmediatePropagation(); }, { capture: true }); // deslizar para o lado também muda de foto (quando não está ampliada)
   big.addEventListener('pointerdown', e => { sw = big.classList.contains('zoomed') ? null : { x: e.clientX, y: e.clientY }; });
   big.addEventListener('pointerup', e => { if (!sw) return; const dx = e.clientX - sw.x, dy = e.clientY - sw.y; sw = null;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) { big.addEventListener('click', ev => ev.stopImmediatePropagation(), { capture: true, once: true }); step(dx < 0 ? 1 : -1); } });
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) { swT = Date.now(); step(dx < 0 ? 1 : -1); } });
   const key = e => { if (e.key === 'ArrowRight') { e.preventDefault(); step(1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); } };
   dlg.addEventListener('keydown', key);
   dlg.addEventListener('close', () => { dlg.removeEventListener('keydown', key); PV.key = null; renderPView(); }, { once: true });
