@@ -10,4 +10,5 @@ Settings → Pages → Source: «Deploy from a branch» → Branch: `main`, past
 ## Bibliotecas incluídas
 - [PptxGenJS](https://github.com/gitbrent/PptxGenJS) 3.12.0 (MIT) — exportação PowerPoint
 - [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) (SIL Open Font License 1.1) — letra da app, embutida nos PDF exportados
+- [pdf-lib](https://github.com/Hopding/pdf-lib) 1.17.1 (MIT) — reestrutura o PDF exportado
 - [MediaPipe Tasks Vision](https://github.com/google-ai-edge/mediapipe) 0.10.14 e modelo Face Landmarker (Apache 2.0) — deteção facial

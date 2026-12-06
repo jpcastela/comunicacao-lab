@@ -1883,6 +1883,20 @@ function buildPdf(s, o) {
 }
 // O jsPDF põe sempre no catálogo uma ação de abertura (/OpenAction, só «abrir na página 1 à largura»). É inofensiva, mas
 // alguns antivírus contam-na como sinal de risco; troca-se por espaços do mesmo tamanho, para não mexer nos índices do PDF.
+// Reestrutura o PDF com o pdf-lib (PDF 1.7, objetos agrupados, novo índice), sem mudar páginas, texto, letras ou fotos.
+// Teste de 06/12/2026: o Avast assinalava o PDF tal como sai do jsPDF («PDF:MalwareX-gen [Scam]», falso positivo),
+// mas não o mesmo PDF reestruturado (PDF 1.7 com objetos agrupados ou PDF 1.4 reescrito).
+let pdfLibP = null;
+const loadPdfLib = () => window.PDFLib ? Promise.resolve(window.PDFLib) : (pdfLibP ||= new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'vendor/pdf-lib.min.js'; sc.onload = () => res(window.PDFLib); sc.onerror = rej; document.head.append(sc); }));
+async function pdfFinal(doc) {
+  try {
+    const L = await loadPdfLib(), pd = await L.PDFDocument.load(doc.output('arraybuffer'), { updateMetadata: false });
+    pd.catalog.delete(L.PDFName.of('OpenAction'));
+    pd.setTitle('ProsthoPlan — pedido ao laboratório'); pd.setSubject('Comunicação clínica → laboratório');
+    pd.setAuthor('ProsthoPlan'); pd.setCreator('ProsthoPlan'); pd.setProducer('ProsthoPlan'); pd.setCreationDate(new Date()); pd.setModificationDate(new Date());
+    return new Blob([await pd.save({ useObjectStreams: true })], { type: 'application/pdf' });
+  } catch (e) { console.warn('pdf-lib indisponível; PDF guardado tal como gerado', e); return pdfBlob(doc); }
+}
 function pdfBlob(doc) {
   const raw = doc.output(), m = raw.match(/\/OpenAction \[\d+ 0 R \/\w+(?: null)?\]/);
   const out = m ? raw.replace(m[0], ' '.repeat(m[0].length)) : raw, u = new Uint8Array(out.length);
@@ -1952,7 +1966,7 @@ async function exportPdf() {
   const s = sess(), o = S.settings.exp, btn = $('[data-act=pdf]'); if (btn) { btn.disabled = true; btn.textContent = 'A exportar…'; }
   try {
     await loadFonts(); const doc = buildPdf(s, o);
-    if (await saveFile(pdfBlob(doc), fileBase(s, o) + '.pdf')) toast('PDF exportado', 'ok');
+    if (await saveFile(await pdfFinal(doc), fileBase(s, o) + '.pdf')) toast('PDF exportado', 'ok');
   } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'bad'); }
   if (btn) { btn.disabled = false; btn.textContent = 'Exportar PDF'; }
 }
@@ -2090,4 +2104,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, pdfBlob, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };

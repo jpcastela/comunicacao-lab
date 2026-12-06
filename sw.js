@@ -1,7 +1,7 @@
 // Guarda a app em cache para funcionar sem internet; procura sempre a versão mais recente quando há ligação.
-const CACHE = 'lab-v35';
-const CORE = ['./', 'index.html', 'app.js?v=36', 'app.css?v=36', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
-  'vendor/pptxgen.bundle.js', 'vendor/fonts/PlusJakartaSans_400Regular.ttf', 'vendor/fonts/PlusJakartaSans_700Bold.ttf', 'vendor/fonts/PlusJakartaSans_800ExtraBold.ttf', 'vendor/jspdf.umd.min.js', 'vendor/vision_bundle.js', 'vendor/face_landmarker.task',
+const CACHE = 'lab-v36';
+const CORE = ['./', 'index.html', 'app.js?v=37', 'app.css?v=37', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+  'vendor/pptxgen.bundle.js', 'vendor/fonts/PlusJakartaSans_400Regular.ttf', 'vendor/fonts/PlusJakartaSans_700Bold.ttf', 'vendor/fonts/PlusJakartaSans_800ExtraBold.ttf', 'vendor/jspdf.umd.min.js', 'vendor/pdf-lib.min.js', 'vendor/vision_bundle.js', 'vendor/face_landmarker.task',
   'vendor/wasm/vision_wasm_internal.js', 'vendor/wasm/vision_wasm_internal.wasm',
   'vendor/wasm/vision_wasm_nosimd_internal.js', 'vendor/wasm/vision_wasm_nosimd_internal.wasm'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())));
