@@ -288,8 +288,9 @@ function toast(msg, kind = '') {
   setTimeout(() => t.classList.add('out'), 3800); setTimeout(() => t.remove(), 4300);
 }
 const dlg = $('#dlg');
+dlg.addEventListener('click', e => { if (e.target.closest('[data-x]')) dlg.close(); }); // botão ✕ de qualquer janela
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
-function openDlg(html, narrow = false) { dlg.className = narrow ? 'narrow' : ''; dlg.innerHTML = html; dlg.returnValue = ''; if (!dlg.open) dlg.showModal(); return dlg; }
+function openDlg(html, narrow = false) { dlg.className = narrow === 'wide' ? 'wide' : narrow ? 'narrow' : ''; dlg.innerHTML = html; dlg.returnValue = ''; if (!dlg.open) dlg.showModal(); return dlg; }
 function ask(msg, ok = 'Confirmar', danger = false, input = null) {
   return new Promise(res => {
     openDlg(`<form method="dialog" class="dlg"><p style="margin-top:0">${esc(msg)}</p>${input != null ? `<input id="askIn" value="${esc(input)}">` : ''}
@@ -1680,10 +1681,37 @@ function renderPView(rows) {
   for (const b of $$('[data-pvs]', el)) b.onclick = () => { PV.slot = b.dataset.pvs; PV.key = null; PV.zoom = 1; for (const o of $$('#fcards .fc')) o.classList.remove('sel'); renderPView(); };
   for (const b of $$('[data-pvm]', el)) b.onclick = () => { PV.mode = b.dataset.pvm; renderPView(); };
   $('[data-pva=hide]', el).onclick = () => { PV.hide = !PV.hide; renderPView(); };
-  $('[data-pva=full]', el)?.addEventListener('click', () => {
-    const d = openDlg(`<div class="dlg pv-dlg"><div class="dlg-h"><b>${slotNum(id)}. ${esc(slot.t)}</b><button class="ghost" data-x aria-label="Fechar">✕</button></div><div class="pv-img big" id="pvBig" title="Toque para ampliar"></div><p class="small muted" style="margin:0">Toque na foto para ampliar ou reduzir; com a foto ampliada, arraste para percorrer.</p></div>`);
-    const c = renderPhoto(s, id, mode, { maxW: 2600 }); if (c) mountZoom($('#pvBig', d), c);
-  });
+  $('[data-pva=full]', el)?.addEventListener('click', () => pvFull(rows));
+}
+// Vista ampliada: alternar entre fotos com os separadores, as setas ‹ › ou as teclas ← →
+function pvFull(rows) {
+  const s = sess(), ids = pvSlots(s, rows);
+  openDlg(`<div class="dlg pv-dlg"><div class="dlg-h"><b id="pvT"></b><button class="ghost" data-x aria-label="Fechar">✕</button></div>
+    <div class="pv-tabs" role="tablist" id="pvTabs"></div>
+    <div class="pv-full"><button class="pv-nav prev" data-pvn="-1" aria-label="Foto anterior">‹</button><div class="pv-img big" id="pvBig" title="Toque para ampliar"></div><button class="pv-nav next" data-pvn="1" aria-label="Foto seguinte">›</button></div>
+    <div class="pv-f" id="pvFm"></div>
+    <p class="small muted" style="margin:0">Toque na foto para ampliar ou reduzir; com a foto ampliada, arraste para percorrer. Setas ← → mudam de foto.</p></div>`, 'wide');
+  const show = id => {
+    PV.slot = id; const p = s.photos[id], slot = slotOf(id), canLines = !!(slot.lines && p.pts), canSim = canLines && hasSim(p, slot, s);
+    const mode = !canLines ? 'plain' : PV.mode === 'sim' && !canSim ? 'lines' : PV.mode;
+    $('#pvT', dlg).textContent = `${slotNum(id)}. ${slot.t}`;
+    $('#pvTabs', dlg).innerHTML = ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('');
+    $('#pvFm', dlg).innerHTML = canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : '<span class="small muted">Foto sem marcações</span>';
+    const c = renderPhoto(s, id, mode, { maxW: 2600 }); if (c) mountZoom($('#pvBig', dlg), c);
+    for (const b of $$('[data-pvs]', dlg)) b.onclick = () => show(b.dataset.pvs);
+    for (const b of $$('[data-pvm]', dlg)) b.onclick = () => { PV.mode = b.dataset.pvm; show(id); };
+    const on = $('#pvTabs .on', dlg), tabs = $('#pvTabs', dlg); if (on) tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - 8;
+  };
+  const step = d => show(ids[(ids.indexOf(PV.slot) + d + ids.length) % ids.length]);
+  for (const b of $$('[data-pvn]', dlg)) b.onclick = () => step(+b.dataset.pvn);
+  const big = $('#pvBig', dlg); let sw = null; // deslizar para o lado também muda de foto (quando não está ampliada)
+  big.addEventListener('pointerdown', e => { sw = big.classList.contains('zoomed') ? null : { x: e.clientX, y: e.clientY }; });
+  big.addEventListener('pointerup', e => { if (!sw) return; const dx = e.clientX - sw.x, dy = e.clientY - sw.y; sw = null;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) { big.addEventListener('click', ev => ev.stopImmediatePropagation(), { capture: true, once: true }); step(dx < 0 ? 1 : -1); } });
+  const key = e => { if (e.key === 'ArrowRight') { e.preventDefault(); step(1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); } };
+  dlg.addEventListener('keydown', key);
+  dlg.addEventListener('close', () => { dlg.removeEventListener('keydown', key); PV.key = null; renderPView(); }, { once: true });
+  show(PV.slot && ids.includes(PV.slot) ? PV.slot : ids[0]);
 }
 // Ampliação simples: tocar amplia 2,5× no ponto tocado; tocar de novo volta ao tamanho inteiro. Ampliada, a foto percorre-se arrastando ou com a roda.
 function mountZoom(box, c) {
