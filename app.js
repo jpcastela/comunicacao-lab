@@ -333,7 +333,22 @@ function analyze(img, W, H) {
   let k1 = L(234), k2 = L(454); if (k1.x > k2.x) [k1, k2] = [k2, k1];
   const feat = { yaw: (L(1).x - (k1.x + k2.x) / 2) / Math.max(1, k2.x - k1.x) * 2, lipGap: dist(L(13), L(14)) / Math.max(1, dist(c1, c2)),
     mouthW: dist(c1, c2) / Math.max(1, icPx), smile: ((bs.mouthSmileLeft || 0) + (bs.mouthSmileRight || 0)) / 2, jaw: bs.jawOpen || 0, open };
-  return { L, rot: Math.atan2(b.y - a.y, b.x - a.x), irisPx, icPx, open, a, b, c1, c2, feat };
+  return { L, rot: Math.atan2(b.y - a.y, b.x - a.x), irisPx, icPx, open, a, b, c1, c2, feat, glab: glabVisible(img, W, H, L, icPx) };
+}
+// A glabela entra na linha média facial só se estiver à vista: a pele entre as sobrancelhas tem de ser parecida com a das
+// bochechas (cor e textura). Franja, armação dos óculos ou sombra dão cor ou textura diferentes e a glabela fica de fora.
+function glabVisible(img, W, H, L, icPx) {
+  try {
+    const r = Math.max(3, icPx * .07), c = document.createElement('canvas'), n = 24; c.width = c.height = n;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    const stats = q => { x.clearRect(0, 0, n, n); x.drawImage(img, q.x - r, q.y - r, 2 * r, 2 * r, 0, 0, n, n);
+      const d = x.getImageData(0, 0, n, n).data; let R = 0, G = 0, B = 0, Y = 0, Y2 = 0, k = 0;
+      for (let i = 0; i < d.length; i += 4) { const y = d[i] * .299 + d[i + 1] * .587 + d[i + 2] * .114; R += d[i]; G += d[i + 1]; B += d[i + 2]; Y += y; Y2 += y * y; k++; }
+      const sum = Math.max(1, R + G + B); Y /= k; return { r: R / sum, g: G / sum, Y, sd: Math.sqrt(Math.max(0, Y2 / k - Y * Y)) }; };
+    const gl = stats(L(9)), c1 = stats(L(50)), c2 = stats(L(280)), ck = { r: (c1.r + c2.r) / 2, g: (c1.g + c2.g) / 2, Y: (c1.Y + c2.Y) / 2, sd: (c1.sd + c2.sd) / 2 };
+    const chroma = Math.hypot(gl.r - ck.r, gl.g - ck.g), lum = Math.abs(gl.Y / Math.max(1, ck.Y) - 1);
+    return { vis: chroma < .035 && lum < .3 && gl.sd < Math.max(ck.sd * 2, ck.sd + 10), chroma: +chroma.toFixed(3), lum: +lum.toFixed(2), sd: [Math.round(gl.sd), Math.round(ck.sd)] };
+  } catch (e) { console.error(e); return { vis: false }; }
 }
 function classify(f) {
   if (!f) return null;
@@ -397,8 +412,10 @@ function mouthPts(c1, c2, up, lo) {
 const calPts = p => p.calOn && p.pts?.S1 ? { S1: p.pts.S1, S2: p.pts.S2 } : {};
 function setupFace(p, A) {
   p.rot = A.rot; p.irisPx = A.irisPx; p.icPx = A.icPx; p.open = A.open; p.det = 'ok'; p.feat = A.feat;
-  const L = A.L, mids = [168, 2, 0].map(i => toDisp(L(i), p));
-  const F = toOrig({ x: (mids[0].x + mids[1].x + mids[2].x) / 3, y: mids[0].y }, p); // perpendicular à bipupilar
+  // linha média facial: média lateral de násio, subnasal e filtro (+ glabela, se estiver à vista), traçada perpendicular à bipupilar
+  const L = A.L, ids = [168, 2, 0].concat(A.glab?.vis ? [9] : []), mids = ids.map(i => toDisp(L(i), p));
+  const F = toOrig({ x: mids.reduce((t, q) => t + q.x, 0) / mids.length, y: mids[0].y }, p);
+  p.midRefs = A.glab?.vis ? 'glab' : 'noglab';
   const g = toDisp(L(9), p), sn = toDisp(L(2), p), me = toDisp(L(152), p);
   p.thirds = { mid: sn.y - g.y, low: me.y - sn.y };
   p.pts = { ...mouthPts(A.c1, A.c2, L(13), L(14)), ...movedPts(p), ...calPts(p), E: mix(A.a, A.b, .5), F };
@@ -1181,6 +1198,7 @@ function qualityOf(p, slot) {
       if (Math.abs(p.feat.yaw) > CLS.yawWarn) q.push(['warn', `Cabeça rodada para a ${p.feat.yaw > 0 ? 'esquerda' : 'direita'} do paciente — se possível repita a foto`]);
       const roll = Math.abs((p.rot || 0) * 180 / Math.PI); if (roll >= 2) q.push(['info', `Cabeça inclinada ${fmt(roll)}° — nivelada automaticamente`]);
       if (slot.id !== 'entre' && p.open < .2) q.push(['info', 'Olhos fechados — a escala é calculada noutra foto']);
+      if (p.midRefs) q.push(['info', p.midRefs === 'glab' ? 'Linha média facial: glabela, násio, subnasal e filtro' : 'Linha média facial: násio, subnasal e filtro (glabela tapada ou pouco nítida)']);
     }
   }
   if (p.cat && slot.exp && p.cat !== slot.exp) q.push(['warn', `Não parece ser «${slot.t}» (parece ${CAT_LBL[p.cat]})`]);
@@ -2293,4 +2311,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
