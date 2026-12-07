@@ -292,12 +292,13 @@ dlg.addEventListener('click', e => { if (e.target.closest('[data-x]')) dlg.close
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 function openDlg(html, narrow = false) { dlg.className = narrow === 'full' ? 'full' : narrow ? 'narrow' : ''; dlg.innerHTML = html; dlg.returnValue = ''; if (!dlg.open) dlg.showModal(); return dlg; }
 function ask(msg, ok = 'Confirmar', danger = false, input = null) {
-  return new Promise(res => {
+  // espera um ciclo: se outra janela acabou de fechar, o evento «close» dela ainda está pendente e responderia «Cancelar» a esta pergunta
+  return new Promise(r => setTimeout(r)).then(() => new Promise(res => {
     openDlg(`<form method="dialog" class="dlg"><p style="margin-top:0">${esc(msg)}</p>${input != null ? `<input id="askIn" value="${esc(input)}">` : ''}
       <div class="acts" style="justify-content:flex-end"><button value="no">Cancelar</button><button value="yes" class="primary ${danger ? 'danger' : ''}">${esc(ok)}</button></div></form>`, true);
     dlg.onclose = () => { dlg.onclose = null; const v = $('#askIn')?.value; res(dlg.returnValue === 'yes' ? (input != null ? v : true) : (input != null ? null : false)); };
     setTimeout(() => $('#askIn')?.focus(), 50);
-  });
+  }));
 }
 
 // ================= deteção facial (local) =================
