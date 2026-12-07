@@ -922,7 +922,7 @@ function drawOverlay(ctx, p, slot, s, o) {
   const hT = (q, len, col) => line({ x: q.x - len, y: q.y }, { x: q.x + len, y: q.y }, col);
   const vT = (q, len, col) => line({ x: q.x, y: q.y - len }, { x: q.x, y: q.y + len }, col);
   const mw = slot.face && D.C1 ? Math.max(20, Math.abs(D.C2.x - D.C1.x)) : W * .12;
-  if (slot.face) { line({ x: -W, y: D.E.y }, { x: 2 * W, y: D.E.y }, '#fff'); line({ x: D.F.x, y: -H }, { x: D.F.x, y: 2 * H }, '#fff'); }
+  if (slot.face && !o.noRef) { line({ x: -W, y: D.E.y }, { x: 2 * W, y: D.E.y }, '#fff'); line({ x: D.F.x, y: -H }, { x: D.F.x, y: 2 * H }, '#fff'); }
   if (show('lm', ['M1', 'M2'])) line(...ext(D.M1, D.M2, 1.5), GROUPS.lm.col);
   if (show('pl', ['P1', 'P2'])) line(...ext(D.P1, D.P2, .6), GROUPS.pl.col);
   if (G.includes('cb')) for (const k of ['C1', 'C2', 'D1', 'D2']) if (o.handles ? has(k) : groupOk(p, 'cb')) vT(D[k], mw * .12, GROUPS.cb.col);
@@ -1019,8 +1019,8 @@ function renderPhoto(s, id, mode = 'plain', o = {}) {
   if (o.anon && slot.face && p.pts?.E && p.icPx) { const D = toDisp(p.pts.E, p), w = p.icPx * 3.1, h = (p.irisPx || p.icPx / 3) * 1.9; ctx.fillStyle = '#000'; ctx.fillRect(D.x - w / 2, D.y - h / 2, w, h); }
   const lw = Math.max(2, p.W / 450) * (o.maxW && o.maxW < 500 ? 1.8 : 1);
   if (mode === 'ref') { // só as referências faciais: bipupilar e linha média facial
-    if (hasRef(p)) { const D = dispPts(p, slot); ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(-p.W, D.E.y); ctx.lineTo(2 * p.W, D.E.y); ctx.moveTo(D.F.x, -p.H); ctx.lineTo(D.F.x, 2 * p.H); ctx.stroke(); ctx.restore(); }
-  } else if (mode !== 'plain' && p.pts) drawOverlay(ctx, p, slot, s, { lw, handles: false, sim: mode === 'sim' });
+    if (hasRef(p) && !o.noRef) { const D = dispPts(p, slot); ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(-p.W, D.E.y); ctx.lineTo(2 * p.W, D.E.y); ctx.moveTo(D.F.x, -p.H); ctx.lineTo(D.F.x, 2 * p.H); ctx.stroke(); ctx.restore(); }
+  } else if (mode !== 'plain' && p.pts) drawOverlay(ctx, p, slot, s, { lw, handles: false, sim: mode === 'sim', noRef: o.noRef });
   return c;
 }
 function teethSvg(hl) {
@@ -2017,10 +2017,17 @@ function drawPage(sf, pg, n, N, s, o, ctx) {
     }
   } else {
     chrome(photoCaption(pg.slot, pg.mode));
-    const c = renderPhoto(s, pg.slot, pg.mode, { anon: o.anon, bg: '#000000', maxW: ctx.maxW });
+    // PowerPoint: bipupilar e linha média facial como linhas próprias sobre a foto (podem ser movidas no PowerPoint); no PDF ficam na imagem
+    const p = s.photos[pg.slot], slot = slotOf(pg.slot), vec = !!sf.vector && pg.mode !== 'plain' && slot.face && hasRef(p);
+    const c = renderPhoto(s, pg.slot, pg.mode, { anon: o.anon, bg: '#000000', maxW: ctx.maxW, noRef: vec });
     if (!c) return;
-    const top = 1.12, bh = SH - top - .72, bw = SW - 2 * M, k = Math.min(bw / c.width, bh / c.height), w = c.width * k, h = c.height * k;
-    sf.image(c.toDataURL('image/jpeg', .92), M + (bw - w) / 2, top + (bh - h) / 2, w, h, photoCaption(pg.slot, pg.mode));
+    const top = 1.12, bh = SH - top - .72, bw = SW - 2 * M, k = Math.min(bw / c.width, bh / c.height), w = c.width * k, h = c.height * k, x0 = M + (bw - w) / 2, y0 = top + (bh - h) / 2;
+    sf.image(c.toDataURL('image/jpeg', .92), x0, y0, w, h, photoCaption(pg.slot, pg.mode));
+    if (vec) {
+      const D = dispPts(p, slot), u = w / p.W, ey = y0 + D.E.y * u, fx = x0 + D.F.x * u, pt = 1.5;
+      if (ey > y0 && ey < y0 + h) sf.line(x0, ey, x0 + w, ey, DK.WHITE, pt, 'Linha bipupilar');
+      if (fx > x0 && fx < x0 + w) sf.line(fx, y0, fx, y0 + h, DK.WHITE, pt, 'Linha média facial');
+    }
   }
 }
 function renderDeck(sf, s, o, ctx = {}) {
@@ -2032,7 +2039,7 @@ function pptxSurface() {
   const pres = new PptxGenJS(); pres.defineLayout({ name: 'LAB', width: DK.SW, height: DK.SH }); pres.layout = 'LAB';
   pres.defineSlideMaster({ title: 'PRETO', background: { color: '000000' } });
   let sl;
-  return { pres, wf: JK ? 1 : 1.05,
+  return { pres, wf: JK ? 1 : 1.05, vector: true,
     page() { sl = pres.addSlide({ masterName: 'PRETO' }); },
     text(t, x, y, w, h, o = {}) {
       const base = { fontFace: DK.FONT, fontSize: o.size || 12, bold: !!o.bold, color: o.color || DK.WHITE };
@@ -2040,7 +2047,7 @@ function pptxSurface() {
       sl.addText(body, { x, y, w, h, ...base, align: o.align || 'left', valign: 'top', margin: 0, isTextBox: true });
     },
     rect(x, y, w, h, o = {}) { sl.addShape(pres.ShapeType.rect, { x, y, w, h, fill: o.fill ? { color: o.fill } : { type: 'none' }, line: o.line ? { color: o.line, width: o.lw || 1 } : { type: 'none' } }); },
-    line(x1, y1, x2, y2, col, pt) { sl.addShape(pres.ShapeType.line, { x: x1, y: y1, w: x2 - x1, h: y2 - y1, line: { color: col, width: pt } }); },
+    line(x1, y1, x2, y2, col, pt, name) { sl.addShape(pres.ShapeType.line, { x: x1, y: y1, w: x2 - x1, h: y2 - y1, line: { color: col, width: pt }, ...(name ? { objectName: name } : {}) }); },
     image(data, x, y, w, h, alt) { sl.addImage({ data, x, y, w, h, altText: alt }); },
     item(label, val, x, y, w, h, o = {}) {
       sl.addText([{ text: label, options: { bold: true, underline: { style: 'sng', color: DK.ACC }, color: DK.WHITE } }, { text: ' ' + val, options: { bold: !!o.bold, color: o.color || DK.WHITE } }],
