@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=49';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=50';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -1771,7 +1771,7 @@ function renderProposta() {
 }
 // Painel de fotos no passo Proposta: ver a foto do critério enquanto se valida ou edita a proposta.
 // Modos: sem linhas, linhas e pontos marcados, simulação da posição pretendida (quando existe). Toque na foto para ampliar.
-const PV = { slot: null, key: null, mode: 'lines', zoom: 1, hide: false, ini: false };
+const PV = { slot: null, key: null, mode: 'lines', zoom: 1, hide: false, ini: null }; // ini: null = automático (ligado quando há fotos iniciais)
 function pvSlots(s, rows) {
   const used = new Set((rows || []).map(r => r.src).filter(Boolean));
   const all = SLOTS.map(o => o.id).concat(extraIds(s)).filter(id => s.photos[id] && imgOf(s, id));
@@ -1789,14 +1789,18 @@ function renderPView(rows) {
   if (PV.mode === 'sim' && !canSim) PV.mode = 'lines';
   const mode = canLines ? PV.mode : 'plain', crit = PV.key && rows.find(r => r.key === PV.key && r.src === id);
   el.classList.toggle('min', PV.hide);
-  el.innerHTML = `<div class="pv-h"><b>Fotos</b>${crit ? `<span class="small muted">· ${esc(crit.crit)}</span>` : ''}<button class="ghost pv-tg" data-pva="hide" aria-expanded="${!PV.hide}">${PV.hide ? 'Mostrar' : 'Ocultar'}</button></div>
+  const I = iniFor(s), nPairs = I ? ids.filter(x => iniPhoto(s, x)).length : 0, cmpOn = !!(I && nPairs && (PV.ini ?? true)), hasIni = !!iniPhoto(s, id);
+  el.innerHTML = `<div class="pv-h"><b>Fotos</b>${crit ? `<span class="small muted">· ${esc(crit.crit)}</span>` : ''}
+    ${nPairs ? `<div class="seg pv-cmpseg" role="group" aria-label="Comparação com as fotos iniciais"><button data-pvc="0" class="${cmpOn ? '' : 'on'}" aria-pressed="${!cmpOn}">Planeamento</button><button data-pvc="1" class="${cmpOn ? 'on' : ''}" aria-pressed="${cmpOn}">⇆ Inicial vs planeamento</button></div>` : ''}
+    <button class="ghost pv-tg" data-pva="hide" aria-expanded="${!PV.hide}">${PV.hide ? 'Mostrar' : 'Ocultar'}</button></div>
     <div class="pv-body"${PV.hide ? ' hidden' : ''}>
-    <div class="pv-tabs" role="tablist">${ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('')}</div>
+    <div class="pv-tabs" role="tablist">${ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}${cmpOn && iniPhoto(s, x) ? ' has-ini' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}${iniPhoto(s, x) ? ' — tem foto inicial' : ''}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('')}</div>
+    ${cmpOn && !hasIni ? '<div class="small muted pv-noini">Sem foto inicial deste enquadramento — a mostrar só a do planeamento. As fotos com inicial estão assinaladas com ⇆.</div>' : ''}
     <div class="pv-stage"><div class="pv-img" id="pvImg" title="Toque para ampliar"></div>
     <div class="pv-f">${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : '<span class="small muted">Foto sem marcações</span>'}
-      <span class="sp"></span>${iniFor(s) ? `<button class="ghost${PV.ini ? ' on' : ''}" data-pva="ini" aria-pressed="${PV.ini}" ${iniPhoto(s, id) ? '' : 'disabled title="Sem foto inicial deste enquadramento"'}>Inicial lado a lado</button>` : ''}${slot.groups ? `<button class="ghost" data-mark="${id}">Ajustar pontos</button>` : ''}<button class="ghost" data-pva="full">Ampliar</button></div></div></div>`;
-  if (!PV.hide) { const c = (PV.ini && cmpCanvas(s, id, mode, { maxW: 1400 })) || renderPhoto(s, id, mode, { maxW: 1800 }); if (c) mountZoom($('#pvImg'), c); }
-  $('[data-pva=ini]', el)?.addEventListener('click', () => { PV.ini = !PV.ini; renderPView(); });
+      <span class="sp"></span>${slot.groups ? `<button class="ghost" data-mark="${id}">Ajustar pontos</button>` : ''}<button class="ghost" data-pva="full">Ampliar</button></div></div></div>`;
+  if (!PV.hide) { const c = (cmpOn && cmpCanvas(s, id, mode, { maxW: 1400 })) || renderPhoto(s, id, mode, { maxW: 1800 }); if (c) mountZoom($('#pvImg'), c); }
+  for (const b of $$('[data-pvc]', el)) b.onclick = () => { PV.ini = b.dataset.pvc === '1'; renderPView(); };
   const tabs = $('.pv-tabs', el), on = $('.pv-tabs .on', el); if (tabs && on) requestAnimationFrame(() => { tabs.scrollLeft = on.getBoundingClientRect().left - tabs.getBoundingClientRect().left + tabs.scrollLeft - 8; });
   for (const b of $$('[data-pvs]', el)) b.onclick = () => { PV.slot = b.dataset.pvs; PV.key = null; PV.zoom = 1; for (const o of $$('#fcards .fc')) o.classList.remove('sel'); renderPView(); };
   for (const b of $$('[data-pvm]', el)) b.onclick = () => { PV.mode = b.dataset.pvm; renderPView(); };
@@ -1815,9 +1819,9 @@ function pvFull(rows) {
     $('#pvT', dlg).textContent = `${slotNum(id)}. ${slot.t}`;
     $('#pvTabs', dlg).innerHTML = ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('');
     const hasIni = !!iniPhoto(s, id);
-    $('#pvFm', dlg).innerHTML = `${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : ''}${iniFor(s) ? `<div class="seg"><button data-pvi class="${PV.ini && hasIni ? 'on' : ''}" aria-pressed="${PV.ini && hasIni}" ${hasIni ? '' : 'disabled title="Sem foto inicial deste enquadramento"'}>Inicial lado a lado</button></div>` : ''}`;
-    const c = (PV.ini && cmpCanvas(s, id, mode, { maxW: 2400 })) || renderPhoto(s, id, mode, { maxW: 3200 }); if (c) mountZoom($('#pvBig', dlg), c);
-    $('[data-pvi]', dlg)?.addEventListener('click', () => { PV.ini = !PV.ini; show(id); });
+    $('#pvFm', dlg).innerHTML = `${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : ''}${iniFor(s) ? `<div class="seg"><button data-pvi class="${(PV.ini ?? true) && hasIni ? 'on' : ''}" aria-pressed="${(PV.ini ?? true) && hasIni}" ${hasIni ? '' : 'disabled title="Sem foto inicial deste enquadramento"'}>Inicial lado a lado</button></div>` : ''}`;
+    const c = ((PV.ini ?? true) && cmpCanvas(s, id, mode, { maxW: 2400 })) || renderPhoto(s, id, mode, { maxW: 3200 }); if (c) mountZoom($('#pvBig', dlg), c);
+    $('[data-pvi]', dlg)?.addEventListener('click', () => { PV.ini = !(PV.ini ?? true); show(id); });
     for (const b of $$('[data-pvs]', dlg)) b.onclick = () => show(b.dataset.pvs);
     for (const b of $$('[data-pvm]', dlg)) b.onclick = () => { PV.mode = b.dataset.pvm; show(id); };
     const on = $('#pvTabs .on', dlg), tabs = $('#pvTabs', dlg); if (on) tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - 8;

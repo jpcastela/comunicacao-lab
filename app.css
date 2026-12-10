@@ -481,3 +481,8 @@ dialog.full { width:100vw; height:100vh; height:100dvh; max-width:100vw; max-hei
   .lrn-hero, .lrn-cols { grid-template-columns:1fr; }
 }
 .lrn-dlg .pv-top b { display:block; }
+.pv-h { flex-wrap:wrap; }
+.pv-cmpseg { margin-left:auto; }
+.pv-cmpseg + .pv-tg { margin-left:6px; }
+.pv-tabs button.has-ini::after { content:'⇆'; margin-left:6px; color:#ff6a33; font-weight:800; }
+.pv-noini { margin:0 0 8px; }
