@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=60';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=61';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -840,17 +840,31 @@ function findings(s, info = S.c.info) {
     const both = `nivelar (descai ${fmt(Math.abs(m.plDeg))}° para o ${low})`; let det = `Subir no ${low} e/ou descer no ${high}${m.plMm != null ? `; diferença entre caninos ${mmS(m.plMm, ap)}` : ''}.`;
     const auto = plSideAuto(m), sel = s.ref?.pl || '', side = sel === 'both' ? '' : sel || auto;
     let prop = both;
-    // desenho a partir dos centrais: cúspides dos caninos 0–1 mm acima do bordo final dos centrais (depois da correção em repouso)
-    const tgP = restTarget(S.c.info), re = get('entre', 'rest').m, dE = tgP && re?.restMm != null && over(Math.abs(tgP.v - re.restMm), rule('restTol')) ? tgP.v - re.restMm : 0;
+    // Plano oclusal: cada cúspide canina é comparada com o bordo ATUAL dos centrais. O canino que está na relação habitual
+    // (0–1 mm acima do bordo) é a referência; o outro sobe ou desce até ao nível dele. Se os centrais mudarem de comprimento,
+    // os dois caninos acompanham (é uma mudança de todo o sector, não do plano) — isso vai na explicação, não muda o lado.
     if (m.h13 != null && m.h23 != null && !s.ref?.pl) {
-      const f13 = m.h13 + dE, f23 = m.h23 + dE, out = v => v < CAN_UP[0] - .25 || v > CAN_UP[1] + .25, H2 = v => `${fmt(Math.abs(v))} mm ${v >= 0 ? 'acima' : 'abaixo'}`;
-      const cur = `Em relação ao bordo final dos centrais: 13 ${H2(f13)}, 23 ${H2(f23)}${dE ? ` (os centrais ${dE > 0 ? 'alongam' : 'encurtam'} ${fmt(Math.abs(dE))} mm)` : ''}.`;
-      if (Math.abs(f13 - f23) > 3) return { measured, prop: '', det: '', check: `Diferença de ${fmt(Math.abs(f13 - f23))} mm entre as cúspides do 13 e do 23 — valor improvável. Confirme os pontos 13 e 23 na foto ${slotNum(r0src(s))}.`, auto, autoLbl: auto || 'ambos', sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
-      const bad = [['13', f13], ['23', f23]].filter(([, v]) => out(v)).map(([t]) => t);
-      return { measured, auto, autoLbl: 'desenho', side: bad.length ? bad.join(' e ') : '',
-        prop: bad.length ? `cúspide ${bad.length > 1 ? 'de 13 e 23' : 'do ' + bad[0]} ${CAN_UP.join('–')} mm acima do bordo dos centrais` : '',
-        det: `${cur} Alvo (arco do sorriso): cúspides dos caninos ${CAN_UP.join('–')} mm acima do bordo dos centrais, com a margem ao nível da dos centrais. A posição do dente resulta das duas.`,
-        sev: bad.length ? Math.max(ratio(Math.abs(m.plDeg), rule('plDeg')), 1.01) : 0 };
+      const tgP = restTarget(S.c.info), re = get('entre', 'rest').m, dE = tgP && re?.restMm != null && over(Math.abs(tgP.v - re.restMm), rule('restTol')) ? tgP.v - re.restMm : 0;
+      const ok = v => v >= CAN_UP[0] - .25 && v <= CAN_UP[1] + .25, H2 = v => `${fmt(Math.abs(v))} mm ${v >= 0 ? 'acima' : 'abaixo'}`;
+      const C = { '13': { q: '1Q', h: m.h13 }, '23': { q: '2Q', h: m.h23 } }, cur = `13 ${H2(m.h13)} e 23 ${H2(m.h23)} do bordo atual dos centrais.`;
+      const follow = dE ? ` Como os centrais ${dE > 0 ? 'alongam' : 'encurtam'} ${fmt(Math.abs(dE))} mm, os caninos acompanham (cúspides ${CAN_UP.join('–')} mm acima do novo bordo).` : '';
+      if (Math.abs(m.h13 - m.h23) > 3) return { measured, prop: '', det: '', check: `Diferença de ${fmt(Math.abs(m.h13 - m.h23))} mm entre as cúspides do 13 e do 23 — valor improvável. Confirme os pontos 13 e 23 na foto ${slotNum(r0src(s))}.`, auto: '', autoLbl: 'pelo canino correto', sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
+      const o13 = ok(m.h13), o23 = ok(m.h23), mv = (t, d) => `${d > 0 ? 'subir' : 'descer'} o ${t} ${mmS(d, ap)}`;
+      let prop = '', det = '', side = '', autoS = '';
+      if (o13 !== o23) { // um lado está bem: o outro iguala-o
+        const [W, K] = o13 ? ['23', '13'] : ['13', '23'], d = C[K].h - C[W].h; autoS = C[W].q;
+        if (Math.abs(d) >= .25) { prop = `${mv(W, d)} (até ao nível do ${K})`; side = `${W} (${C[W].q})`; }
+        det = `O ${K} está na relação habitual com os centrais e serve de referência: ${cur}${follow}`;
+      } else if (!o13 && !o23) { // os dois fora
+        const tgt = (CAN_UP[0] + CAN_UP[1]) / 2, d13 = tgt - m.h13, d23 = tgt - m.h23;
+        if (Math.abs(d13 - d23) < .5) { prop = `cúspides de 13 e 23 ${CAN_UP.join('–')} mm acima do bordo dos centrais`; side = 'ambos os lados'; det = `Os dois caninos estão fora da relação habitual, no mesmo sentido (o plano não está inclinado): ${cur}${follow}`; }
+        else { prop = `${mv('13', d13)} e ${mv('23', d23).replace(/ o 23/, ' o 23')}`; side = 'ambos os lados'; det = `Os dois caninos estão fora da relação habitual com os centrais (${CAN_UP.join('–')} mm acima do bordo): ${cur}${follow}`; }
+      } else { // os dois dentro: só se a inclinação passar o limite, iguala-se pelo que está mais perto do meio do intervalo
+        det = `Os dois caninos estão na relação habitual com os centrais: ${cur}${follow}`;
+        if (over(Math.abs(m.plDeg), rule('plDeg')) && Math.abs(m.h13 - m.h23) >= .5) { const mid = (CAN_UP[0] + CAN_UP[1]) / 2, [W, K] = Math.abs(m.h13 - mid) > Math.abs(m.h23 - mid) ? ['13', '23'] : ['23', '13'], d = C[K].h - C[W].h; autoS = C[W].q; prop = `${mv(W, d)} (até ao nível do ${K})`; side = `${W} (${C[W].q})`; }
+      }
+      return { measured: measured.replace(/; 13 .*$/, '') + `; 13 ${H2(m.h13)} e 23 ${H2(m.h23)} do bordo dos centrais`, prop, det, auto: autoS, autoLbl: autoS || 'ambos', side,
+        sev: prop ? Math.max(ratio(Math.abs(m.plDeg), rule('plDeg')), 1.01) : Math.min(.99, ratio(Math.abs(m.plDeg), rule('plDeg'))) };
     }
     const hasG = m.g13 != null && m.g23 != null;
     if (hasG && m.h13 != null && m.h23 != null) { // dente a dente: posição (margem) e comprimento (cúspide) de cada canino
@@ -1033,8 +1047,8 @@ function findings(s, info = S.c.info) {
   if (Object.keys(s.photos).some(id => !isExtra(id))) {
     const f = v => String(v).replace('.', ',');
     const ref = 'Relações habituais no desenho do sorriso (p. ex. Chiche & Pinault 1994; Ahmad 1998; Rufenacht 1990): bordo dos laterais 0,5–1,5 mm mais curto que o dos centrais; margem dos laterais 0,5–1 mm mais coronal que a dos centrais e caninos; margem dos caninos ao nível da dos centrais; cúspide dos caninos ao nível ou ligeiramente acima do bordo dos centrais (arco do sorriso paralelo ao lábio inferior).';
-    const base = { src: 'afast', sev: 0, measured: 'posição padrão em relação aos centrais', ref, refShort: 'padrão da literatura', det: 'Desenho a partir dos centrais (bordo pelo repouso, margem pelo sorriso máximo); não é medido na foto. A cúspide dos caninos está em «Plano oclusal».' };
-    rows.push({ ...base, key: 'latB', crit: 'Bordo dos laterais (desenho)', field: 'bordo', prop: `12 e 22: ${f(LAT_EDGE[0])}–${f(LAT_EDGE[1])} mm mais curtos que os centrais` });
+    const base = { src: 'afast', sev: 0, measured: 'posição padrão em relação aos centrais', ref, refShort: 'padrão da literatura', det: 'Desenho a partir dos centrais (bordo pelo repouso, margem pelo sorriso máximo); não é medido na foto. A correção da inclinação entre os dois caninos está em «Plano oclusal».' };
+    rows.push({ ...base, key: 'latB', crit: 'Bordos de laterais e caninos (desenho)', field: 'bordo', prop: `12 e 22: ${f(LAT_EDGE[0])}–${f(LAT_EDGE[1])} mm mais curtos que os centrais; 13 e 23: cúspide ${CAN_UP.join('–')} mm acima do bordo dos centrais` });
     rows.push({ ...base, key: 'latZ', crit: 'Margens de laterais e caninos (desenho)', field: 'margem', prop: `12 e 22: ${f(LAT_MARG[0])}–${f(LAT_MARG[1])} mm mais coronal que os centrais; 13 e 23: ao nível dos centrais` });
   }
   return rows;
