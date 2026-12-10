@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=52';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=53';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -498,7 +498,24 @@ function suggestProfile(p, img, force = false) {
 
 // ================= escala =================
 const ownCal = p => p?.calOn && p.calMm > 0 && p.pts?.S1 ? p.calMm / Math.max(1, dist(p.pts.S1, p.pts.S2)) : null;
-function scaleRef(s) {
+// Calibração por um dente medido na boca (s.calTooth = { t: '11' | '21', dim: 'h' | 'w', mm }), com os pontos já marcados
+// na foto 4 (afastadores): comprimento = margem cervical → bordo incisal; largura = entre os pontos de contacto.
+const CAL_DIM = { h: 'comprimento', w: 'largura' };
+function toothPx(s) {
+  const p = s.photos.afast, slot = slotOf('afast'); if (!p?.pts || !groupOk(p, 'teeth')) return null;
+  const D = dispPts(p, slot), t = [0, 1, 2, 3, 4, 5, 6].map(i => D['T' + i].x).sort((a, b) => a - b);
+  let [z1, z2] = [D.Z1, D.Z2]; if (z1.x > z2.x) [z1, z2] = [z2, z1];
+  let [i1, i2] = [D.I1, D.I2]; if (i1.x > i2.x) [i1, i2] = [i2, i1];
+  return { p, w11: t[3] - t[2], w21: t[4] - t[3], h11: i1.y - z1.y, h21: i2.y - z2.y };
+}
+function toothCal(s) {
+  const c = s.calTooth; if (!c?.mm || !c.t || !c.dim) return null;
+  const T = toothPx(s); if (!T || !T.p.icPx) return null;
+  const px = T[c.dim + c.t]; if (!(px > 5)) return null;
+  return { icMm: T.p.icPx * c.mm / px, cal: true, src: slotOf('afast'), how: `calibrada pelo ${CAL_DIM[c.dim]} do ${c.t} (${String(c.mm).replace('.', ',')} mm)` };
+}
+function scaleRef(s, noTooth = false) {
+  const tc = !noTooth && toothCal(s); if (tc) return tc;
   const ps = SLOTS.filter(o => o.face).map(o => ({ o, p: s.photos[o.id] })).filter(x => x.p && x.p.icPx);
   const c = ps.find(x => ownCal(x.p)); if (c) return { icMm: c.p.icPx * ownCal(c.p), cal: true, src: c.o };
   const best = ps.sort((a, b) => b.p.open - a.p.open)[0];
@@ -513,7 +530,7 @@ function mmpxOf(p, slot, s) {
     return null;
   }
   const r = scaleRef(s);
-  if (p.icPx && r) return { mm: r.icMm / p.icPx, cal: r.cal, how: r.cal ? `calibrada na foto ${slotNum(r.src.id)}` : `estimada pela íris (foto ${slotNum(r.src.id)})` };
+  if (p.icPx && r) return { mm: r.icMm / p.icPx, cal: r.cal, how: r.how || (r.cal ? `calibrada na foto ${slotNum(r.src.id)}` : `estimada pela íris (foto ${slotNum(r.src.id)})`) };
   if (own) return { mm: own, cal: true, how: 'calibrada nesta foto' };
   return null;
 }
@@ -1247,6 +1264,28 @@ async function deleteSession(i) {
 }
 
 // ================= passo 1: caso =================
+// Cartão «Calibração por um dente»: comprimento ou largura do 11 ou 21 medidos na boca (por prova)
+function renderCalCard() {
+  const el = $('#calCard'); if (!el) return;
+  const s = sess(), c = s.calTooth ||= { t: '11', dim: 'h', mm: '' }, T = toothPx(s), tc = toothCal(s), iris = scaleRef(s, true);
+  let st;
+  if (!c.mm) st = `<span class="muted">Sem calibração: a escala é ${iris ? (iris.cal ? 'a da calibração manual numa foto' : 'estimada pela íris (≈ ±5%)') : 'ainda desconhecida'}.</span>`;
+  else if (!T) st = '<span class="warn-t">Para usar esta medida, marque os dentes na foto 4 (afastadores) — a calibração entra assim que os pontos estiverem marcados.</span>';
+  else if (tc) {
+    const est = iris && !iris.cal ? T[c.dim + c.t] * iris.icMm / T.p.icPx : null, diff = est ? (est / c.mm - 1) * 100 : null;
+    st = `<span class="ok-t">✓ Escala ${esc(tc.how)} — os valores deixam de ser aproximados (sem «≈»).</span>${est ? `<br><span class="${Math.abs(diff) > 20 ? 'warn-t' : 'muted'}">Pela íris, este dente mediria ${fmt(est)} mm (${diff > 0 ? '+' : ''}${fmt(diff, 0)}%).${Math.abs(diff) > 20 ? ' Diferença grande: confirme a medida e o dente escolhido.' : ''}</span>` : ''}`;
+  } else st = '<span class="warn-t">Não foi possível usar esta medida — confirme os pontos do dente na foto 4.</span>';
+  el.innerHTML = `<h2>Calibração por um dente <small>opcional · nesta prova</small></h2>
+    <p class="small muted" style="margin:0 0 10px">Meça na boca (paquímetro ou sonda) o comprimento ou a largura de um incisivo central. A app usa essa medida, com os pontos marcados na foto 4, como escala de todas as fotos desta prova.</p>
+    <div class="grid calgrid"><label class="fld"><span>Dente</span><div class="seg" data-calt>${['11', '21'].map(t => `<button data-v="${t}" class="${c.t === t ? 'on' : ''}">${t}</button>`).join('')}</div></label>
+      <label class="fld"><span>Medida</span><div class="seg" data-cald>${[['h', 'Comprimento (margem → bordo)'], ['w', 'Largura (mesiodistal)']].map(([v, l]) => `<button data-v="${v}" class="${c.dim === v ? 'on' : ''}">${l}</button>`).join('')}</div></label>
+      <label class="fld"><span>Valor medido (mm)</span><input type="number" inputmode="decimal" step="0.1" min="0" data-calv value="${esc(c.mm)}" placeholder="ex.: 10,5"></label></div>
+    <p class="small" style="margin:10px 0 0" id="calSt">${st}</p>`;
+  for (const b of $$('[data-calt] button', el)) b.onclick = () => { c.t = b.dataset.v; save(); renderCalCard(); renderSteps(); };
+  for (const b of $$('[data-cald] button', el)) b.onclick = () => { c.dim = b.dataset.v; save(); renderCalCard(); renderSteps(); };
+  const inp = $('[data-calv]', el);
+  inp.addEventListener('change', () => { const v = parseNum(inp.value); c.mm = v > 0 && v < 30 ? v : ''; save(); renderCalCard(); renderSteps(); });
+}
 function renderCaso() {
   const c = S.c, i = c.info, el = $('[data-step=caso]');
   el.innerHTML = `<div class="card"><h2>Dados do caso <small>aparecem no 1.º diapositivo</small></h2><div class="grid">
@@ -1257,10 +1296,12 @@ function renderCaso() {
       <label class="fld"><span>Idade (anos)</span><input type="number" inputmode="numeric" min="0" max="120" data-info="idade" value="${esc(i.idade || '')}"></label>
       <label class="fld"><span>Exposição incisal alvo em repouso (mm)</span><input type="number" inputmode="decimal" step="0.1" data-info="alvo" value="${esc(i.alvo || '')}" placeholder="automática pelo sexo e idade"></label>
     </div></div>
+    ${sess().ini ? '' : '<div class="card" id="calCard"></div>'}
     <div class="card"><h2>Provas <small>cada consulta de prova guarda as suas fotos e considerações</small></h2><div id="sessList"></div>
       <button data-act="addSess" style="margin-top:10px">+ Nova prova</button></div>
     <div class="next"><button class="primary" data-go="fotos">Continuar para as fotos ›</button></div>`;
   el.querySelector('[data-info=sexo]').value = i.sexo || '';
+  renderCalCard();
   for (const inp of $$('[data-info]', el)) inp.addEventListener('input', () => { i[inp.dataset.info] = inp.value; save(); renderHeader(); renderSteps(); });
   $('#sessList').innerHTML = c.sessions.map((s, k) => `<div class="row wr" style="margin-bottom:8px">
       <input type="text" data-sname="${k}" value="${esc(s.name)}" style="flex:2;min-width:140px"><input type="date" data-sdate="${k}" value="${esc(s.date)}" style="flex:1;min-width:140px">
