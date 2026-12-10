@@ -1031,8 +1031,7 @@ function renderPhoto(s, id, mode = 'plain', o = {}) {
 // Inicial | planeamento, à mesma altura, com rótulos por cima
 function cmpCanvas(s, id, mode, o = {}) {
   const I = iniPhoto(s, id); if (!I) return null;
-  const ip = I.photos[id], islot = slotOf(id), imode = mode === 'plain' ? 'plain' : islot.face && hasRef(ip) ? 'ref' : 'plain';
-  const a = renderPhoto(I, id, imode, o), b = renderPhoto(s, id, mode, o); if (!a || !b) return b || a;
+  const a = renderPhoto(I, id, 'plain', o), b = renderPhoto(s, id, mode, o); if (!a || !b) return b || a;
   const H = Math.min(a.height, b.height, o.maxH || 1e9), wa = a.width * H / a.height, wb = b.width * H / b.height, gap = Math.round(H * .02), band = Math.round(H * .075);
   const c = document.createElement('canvas'); c.width = Math.round(wa + gap + wb); c.height = H + band;
   const x = c.getContext('2d'); x.fillStyle = o.bg || '#000'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high';
@@ -1074,7 +1073,8 @@ function stepStatus(id) {
 }
 function renderSteps() {
   if (!S.c) return;
-  $('#steps').innerHTML = STEPS.map(([id, l], i) => { const st = stepStatus(id);
+  const ini = !!sess()?.ini; // fotos iniciais: só referência para comparação, sem marcação nem proposta
+  $('#steps').innerHTML = STEPS.filter(([id]) => !ini || id === 'caso' || id === 'fotos').map(([id, l], i) => { const st = stepStatus(id);
     return `<button data-go="${id}" class="${S.step === id ? 'on' : ''} ${st === '✓' ? 'done' : ''}"><span class="n">${st === '✓' && S.step !== id ? '✓' : i + 1}</span><span>${l}</span>${st && st !== '✓' ? `<span class="ss">${st}</span>` : ''}</button>`; }).join('');
 }
 function renderHeader() {
@@ -1087,6 +1087,7 @@ function renderHeader() {
 }
 function go(step, hist = 'replace') {
   if (!S.c) return;
+  if (sess()?.ini && !['caso', 'fotos', 'comparar'].includes(step)) step = 'fotos';
   S.step = step;
   const url = `#c/${S.c.id}/${step}`;
   try { if (hist === 'push') history.pushState({ app: 1 }, '', url); else if (hist === 'replace') history.replaceState(history.state, '', url); } catch { /* moldura sem histórico */ }
@@ -1200,7 +1201,7 @@ function renderCaso() {
 // ================= passo 2: fotos =================
 function iniBanner() {
   const s = sess(), I = iniSess(), n = I ? Object.keys(I.photos).length : 0;
-  if (s.ini) return `<div class="inibar on"><div><b>Fotos iniciais</b><span class="small muted">Situação antes do tratamento. Ficam lado a lado com as fotos do planeamento na Proposta e no ficheiro exportado. Use os mesmos enquadramentos do protocolo.</span></div><button class="primary" data-ini="back">Voltar ao planeamento ›</button></div>`;
+  if (s.ini) return `<div class="inibar on"><div><b>Fotos iniciais</b><span class="small muted">Situação antes do tratamento, só como referência: não são marcadas nem analisadas. Ficam lado a lado com as fotos do planeamento na Proposta e no ficheiro exportado. Use os mesmos enquadramentos do protocolo.</span></div><button class="primary" data-ini="back">Voltar ao planeamento ›</button></div>`;
   return `<div class="inibar"><div><b>Fotos iniciais</b><span class="small muted">${I ? `${n} foto${n === 1 ? '' : 's'} — aparecem lado a lado com estas na Proposta e na exportação.` : 'Opcional: carregue as fotos de antes do tratamento para as comparar lado a lado com as do planeamento.'}</span></div><button data-ini="add">${I ? 'Ver ou alterar' : '+ Carregar fotos iniciais'}</button></div>`;
 }
 function renderFotos() {
@@ -1211,9 +1212,9 @@ function renderFotos() {
       <p class="small muted">As fotos de face e de perfil são reconhecidas automaticamente; as restantes são ordenadas pelo nome do ficheiro. Toque numa foto para a ver, substituir ou mover.</p></div>
     <div class="proc" id="proc" hidden><div class="bar"><i></i></div><span></span></div>
     ${iniBanner()}<div id="qsum"></div><div class="slots" id="slots"></div>
-    <div class="next"><button data-go="caso">‹ Caso</button><button class="primary" data-go="marcar">Continuar para a marcação ›</button></div>`;
+    <div class="next"><button data-go="caso">‹ Caso</button>${sess().ini ? '<button class="primary" data-ini="back">Voltar ao planeamento ›</button>' : '<button class="primary" data-go="marcar">Continuar para a marcação ›</button>'}</div>`;
   $('[data-ini=add]', el)?.addEventListener('click', addIni);
-  $('[data-ini=back]', el)?.addEventListener('click', () => { const i = S.c.sessions.findIndex(x => x.id === S.c.backSi && !x.ini); switchSession(i >= 0 ? i : S.c.sessions.findIndex(x => !x.ini)); });
+  for (const b of $$('[data-ini=back]', el)) b.addEventListener('click', () => { const i = S.c.sessions.findIndex(x => x.id === S.c.backSi && !x.ini); switchSession(i >= 0 ? i : S.c.sessions.findIndex(x => !x.ini)); });
   const drop = $('#drop');
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
@@ -1245,7 +1246,7 @@ function renderSlots() {
     const p = s.photos[slot.id], d = document.createElement('div');
     d.className = 'slot'; d.dataset.slot = slot.id; d.draggable = !!p && !coarse;
     const th = document.createElement('div'); th.className = 'th';
-    const cv = p && renderPhoto(s, slot.id, slot.lines ? 'lines' : 'plain', { maxW: 380 });
+    const cv = p && renderPhoto(s, slot.id, slot.lines && !s.ini ? 'lines' : 'plain', { maxW: 380 });
     if (cv) th.append(cv); else th.innerHTML = `<div class="plus"><b>+</b>${p ? 'imagem em falta' : 'adicionar'}</div>`;
     const q = p ? qualityOf(p, slot) : [], warns = q.filter(x => x[0] === 'warn');
     if (warns.length) nWarn++;
@@ -1253,12 +1254,12 @@ function renderSlots() {
     if (p) {
       if (p.how === 'auto') tags.push('<span class="tag acc">reconhecida</span>');
       else if (p.how === 'ordem') tags.push('<span class="tag">pela ordem</span>');
-      if (slot.groups) { const left = needKeys(slot).filter(k => !p.moved?.[k]).length; tags.push(left ? `<span class="tag warn">${left} ponto${left > 1 ? 's' : ''} por marcar</span>` : '<span class="tag ok">marcada ✓</span>'); }
+      if (slot.groups && !s.ini) { const left = needKeys(slot).filter(k => !p.moved?.[k]).length; tags.push(left ? `<span class="tag warn">${left} ponto${left > 1 ? 's' : ''} por marcar</span>` : '<span class="tag ok">marcada ✓</span>'); }
       if (slot.alignTo) { const [k] = alignTxt(s, p, slot); tags.push(k === 'ok' ? '<span class="tag ok">orientada ✓</span>' : k === 'warn' ? `<span class="tag warn">${Math.abs(p.al?.adj || 0) > 1e-4 ? 'orientação manual' : 'orientar à mão'}</span>` : '<span class="tag">a orientar…</span>'); }
       if (warns.length) tags.push(`<span class="tag warn">⚠ ${esc(warns[0][1])}${warns.length > 1 ? ` (+${warns.length - 1})` : ''}</span>`);
     }
     const cp = document.createElement('div'); cp.className = 'cp';
-    cp.innerHTML = `<div><span class="muted">${i + 1}.</span> ${esc(slot.t)}</div>${slot.d ? `<div class="d">${esc(slot.d)}</div>` : ''}${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}`;
+    cp.innerHTML = `<div><span class="muted">${i + 1}.</span> ${esc(slot.t)}</div>${slot.d && !s.ini ? `<div class="d">${esc(slot.d)}</div>` : ''}${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}`;
     d.append(th, cp);
     d.onclick = () => p ? photoSheet(slot.id) : pickFor(slot.id);
     d.ondragstart = e => e.dataTransfer.setData('text/slot', slot.id);
@@ -1399,11 +1400,11 @@ function photoSheet(id) {
     ${q.length ? `<ul class="warns">${q.map(([k, t]) => `<li class="${k}">${esc(t)}</li>`).join('')}</ul>` : '<p class="small ok-t">✓ Sem avisos de qualidade</p>'}
     ${slot.alignTo ? '<div class="alnbox"></div>' : ''}
     <p class="small muted" style="margin:0">${esc(p.name || '')} · ${p.W}×${p.H} px</p>
-    <div class="acts">${slot.groups ? '<button class="primary" data-a="mark">Marcar pontos</button>' : ''}
+    <div class="acts">${slot.groups && !s.ini ? '<button class="primary" data-a="mark">Marcar pontos</button>' : ''}
       <button data-a="replace">Substituir</button>
       <select data-a="move" aria-label="Mover para"><option value="">Mover para…</option>${SLOTS.filter(o => o.id !== id).map(o => `<option value="${o.id}">${slotNum(o.id)}. ${esc(o.t)}${s.photos[o.id] ? ' (trocar)' : ''}</option>`).join('')}</select>
       <button class="danger" data-a="remove">Remover</button></div></div>`);
-  const paint = () => { const cv = renderPhoto(s, id, slot.lines ? 'lines' : 'plain', { maxW: 1100 }); $('.sheet-img', dlg).replaceChildren(...(cv ? [cv] : [])); };
+  const paint = () => { const cv = renderPhoto(s, id, slot.lines && !s.ini ? 'lines' : 'plain', { maxW: 1100 }); $('.sheet-img', dlg).replaceChildren(...(cv ? [cv] : [])); };
   paint();
   if (slot.alignTo) { // orientação pela foto extraoral, com ajuste manual
     const box = $('.alnbox', dlg), base = () => alignRot(s, p, slot) - (p.al?.slot === id ? p.al.adj || 0 : 0);
