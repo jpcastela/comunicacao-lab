@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=51';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=52';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -685,6 +685,7 @@ function findings(s, info = S.c.info) {
   const add = (key, crit, field, ref, refShort, r, fn) => {
     const row = { key, crit, field, ref, refShort, src: r.src, todo: r.todo, go: r.go, measured: '', prop: '', sev: 0 };
     if (r.m) { Object.assign(row, fn(r.m, r.m.cal ? '' : '≈')); row.m = r.m; }
+    row.prop = halfMm(row.prop);
     rows.push(row);
   };
 
@@ -853,6 +854,9 @@ function plSideAuto(m) {
   if (Math.abs(a - b) < .3) return ''; // sem diferença clara: corrigir dos dois lados
   return a > b ? '1Q' : '2Q';
 }
+// Na proposta (o que vai para o técnico) os mm são arredondados ao meio milímetro, para não sugerir mais precisão do que
+// uma medida feita em fotografia tem (≈ ±0,5 mm). Valores entre 0 e 0,5 ficam 0,5. As explicações na app mantêm 0,1 mm.
+const halfMm = t => !t ? t : t.replace(/(\d+(?:,\d+)?) mm/g, (_, v) => { const n = parseFloat(v.replace(',', '.')), r = Math.max(.5, Math.round(n * 2) / 2); return `${String(r).replace('.', ',')} mm`; });
 // corredor bucal: quanto corrigir em cada lado (em % da largura do sorriso e em mm).
 // Automático: se a assimetria chega para cumprir o limite, corrige-se só o lado mais afastado; senão equilibram-se os dois.
 function cbPlan(m, wide, sel) {
