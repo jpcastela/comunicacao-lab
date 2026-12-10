@@ -1028,14 +1028,30 @@ function renderPhoto(s, id, mode = 'plain', o = {}) {
   } else if (mode !== 'plain' && p.pts) drawOverlay(ctx, p, slot, s, { lw, handles: false, sim: mode === 'sim', noRef: o.noRef });
   return c;
 }
-// Inicial | planeamento, à mesma altura, com rótulos por cima
+// Escala anatómica de uma foto (px da foto nivelada por distância intercantal) e ponto central para alinhar a comparação
+function cmpScale(s, id) {
+  const p = s.photos[id], slot = slotOf(id); if (!p) return null;
+  if (slot.face && p.icPx && p.pts?.E) return { u: p.icPx, c: dispPts(p, slot).E };
+  if (slot.alignTo && p.al?.ok && p.al.map?.s) { const r = s.photos[p.al.ref]; if (r?.icPx) return { u: r.icPx / p.al.map.s, c: { x: p.W / 2, y: p.H / 2 } }; }
+  return null;
+}
+// Inicial | planeamento, à mesma escala, com rótulos por cima
 function cmpCanvas(s, id, mode, o = {}) {
   const I = iniPhoto(s, id); if (!I) return null;
   const a = renderPhoto(I, id, 'plain', o), b = renderPhoto(s, id, mode, o); if (!a || !b) return b || a;
-  const H = Math.min(a.height, b.height, o.maxH || 1e9), wa = a.width * H / a.height, wb = b.width * H / b.height, gap = Math.round(H * .02), band = Math.round(H * .075);
-  const c = document.createElement('canvas'); c.width = Math.round(wa + gap + wb); c.height = H + band;
+  // mesma escala: recorta as duas fotos à mesma janela anatómica (em distâncias intercantais), centrada entre os olhos
+  // nas fotos de face e no centro nos close-ups; sem referência de escala, ficam só à mesma altura
+  let ra = { x: 0, y: 0, w: a.width, h: a.height }, rb = { x: 0, y: 0, w: b.width, h: b.height };
+  const ua = cmpScale(I, id), ub = cmpScale(s, id);
+  if (ua && ub) {
+    const ka = a.width / I.photos[id].W, kb = b.width / s.photos[id].W, A = { x: ua.c.x * ka, y: ua.c.y * ka, u: ua.u * ka }, B = { x: ub.c.x * kb, y: ub.c.y * kb, u: ub.u * kb };
+    const L = Math.min(A.x / A.u, B.x / B.u), R = Math.min((a.width - A.x) / A.u, (b.width - B.x) / B.u), T = Math.min(A.y / A.u, B.y / B.u), Bt = Math.min((a.height - A.y) / A.u, (b.height - B.y) / B.u);
+    if (L + R > 1 && T + Bt > 1) { ra = { x: A.x - L * A.u, y: A.y - T * A.u, w: (L + R) * A.u, h: (T + Bt) * A.u }; rb = { x: B.x - L * B.u, y: B.y - T * B.u, w: (L + R) * B.u, h: (T + Bt) * B.u }; }
+  }
+  const H = Math.min(ra.h, rb.h, o.maxH || 1e9), wa = ra.w * H / ra.h, wb = rb.w * H / rb.h, gap = Math.round(H * .02), band = Math.round(H * .075);
+  const c = document.createElement('canvas'); c.width = Math.round(wa + gap + wb); c.height = Math.round(H + band);
   const x = c.getContext('2d'); x.fillStyle = o.bg || '#000'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high';
-  x.drawImage(a, 0, band, wa, H); x.drawImage(b, wa + gap, band, wb, H);
+  x.drawImage(a, ra.x, ra.y, ra.w, ra.h, 0, band, wa, H); x.drawImage(b, rb.x, rb.y, rb.w, rb.h, wa + gap, band, wb, H);
   x.font = `700 ${Math.round(band * .5)}px ${JK ? "'Plus Jakarta Sans'," : ''} system-ui, sans-serif`; x.textBaseline = 'middle'; x.textAlign = 'center';
   x.fillStyle = '#a3a3ab'; x.fillText('INICIAL', wa / 2, band / 2);
   x.fillStyle = '#ff4f12'; x.fillText(`PLANEAMENTO${S.c.sessions.filter(z => !z.ini).length > 1 ? ' · ' + s.name.toUpperCase() : ''}`, wa + gap + wb / 2, band / 2);
