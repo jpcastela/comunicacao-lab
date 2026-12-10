@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=56';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=57';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -557,7 +557,11 @@ function dentalAuto(p, slot, img, A = analyze(img, p.W, p.H)) {
   const T0 = near(0, T1 - w13 * 1.5, T1 - w13 * .5) ?? T1 - w13, T6 = near(0, T5 + w13 * .5, T5 + w13 * 1.5) ?? T5 + w13;
   // bordo incisal de uma coluna: fim da máscara ou primeira faixa escura (espaço entre arcadas) abaixo do meio da coroa
   const ref = prof[Math.round(clamp(mid - wC * .5, 0, CW - 1))] || 200;
-  const edge = (X, from = .55) => { X = Math.round(clamp(X, 0, CW - 1)); const t0 = top[X] >= 0 ? top[X] : tY; for (let Y = Math.round(t0 + hC * from); Y < Math.min(CH, t0 + hC * 1.6); Y++) { if (!M(Y * CW + X) || Lm[Y * CW + X] < ref * .62) return Y; } return bot[X] >= 0 ? bot[X] : Math.round(t0 + hC); };
+  // referência de luminosidade da própria coluna (os caninos ficam mais escuros do que os centrais, pela curvatura da arcada)
+  const colRef = X => { const t0 = top[X] >= 0 ? top[X] : tY, v = []; for (let Y = t0; Y < Math.min(CH, t0 + hC * .45); Y++) if (M(Y * CW + X)) v.push(Lm[Y * CW + X]); v.sort((a, b) => a - b); return v.length ? v[v.length >> 1] : ref; };
+  const edge = (X, from = .55) => { X = Math.round(clamp(X, 0, CW - 1)); const t0 = top[X] >= 0 ? top[X] : tY, rf = Math.min(ref, colRef(X)); for (let Y = Math.round(t0 + hC * from); Y < Math.min(CH, t0 + hC * 1.6); Y++) { if (!M(Y * CW + X) || Lm[Y * CW + X] < rf * .62) return Y; } return bot[X] >= 0 ? bot[X] : Math.round(t0 + hC); };
+  // cúspide canina plausível: entre ≈ 1 mm abaixo e ≈ 4 mm acima do bordo dos centrais; fora disso usa ≈ 1 mm acima
+  const cusp = X => { const yi = (edge(c11) + edge(c21)) / 2, y = edge(X, .4); return y > yi + hC * .1 || y < yi - hC * .4 ? yi - hC * .09 : y; };
   const upper = X => { X = Math.round(clamp(X, 0, CW - 1)); return top[X] >= 0 ? top[X] : tY; };
   const c11 = (T2 + T3) / 2, c21 = (T3 + T4) / 2, c13 = (T0 + T1) / 2, c23 = (T5 + T6) / 2;
   // a margem está à vista? se o lábio superior (contorno interior) está mesmo por cima dos dentes, não
@@ -566,7 +570,7 @@ function dentalAuto(p, slot, img, A = analyze(img, p.W, p.H)) {
   const yRow = Math.round((b0 + b1) / 2); let dl = xl, dr = xr;
   for (let X = 0; X < CW; X++) if (M(yRow * CW + X)) { dl = X; break; }
   for (let X = CW - 1; X >= 0; X--) if (M(yRow * CW + X)) { dr = X; break; }
-  return { vis: true, toRaw, T: [T0, T1, T2, T3, T4, T5, T6], tY, edge, upper, gumVis, c11, c21, c13, c23, mid, dl, dr, yRow };
+  return { vis: true, toRaw, T: [T0, T1, T2, T3, T4, T5, T6], tY, edge, cusp, upper, gumVis, c11, c21, c13, c23, mid, dl, dr, yRow };
 }
 // coloca as sugestões nos pontos ainda não confirmados da foto
 function suggestDental(p, slot, img, force = false) {
@@ -581,7 +585,7 @@ function suggestDental(p, slot, img, force = false) {
     const R = r.toRaw;
     if (G.includes('rest')) out.RI = R(r.c11, r.edge(r.c11, .03)); // em repouso o que se vê do dente começa no lábio
     if (G.includes('lm')) { out.M1 = R(r.mid, r.upper(r.mid)); out.M2 = R(r.mid, r.edge(r.mid)); }
-    if (G.includes('pl')) { out.P1 = R(r.c13, r.edge(r.c13)); out.P2 = R(r.c23, r.edge(r.c23)); }
+    if (G.includes('pl')) { out.P1 = R(r.c13, r.cusp(r.c13)); out.P2 = R(r.c23, r.cusp(r.c23)); }
     if (G.includes('cb')) { out.D1 = R(r.dl, r.yRow); out.D2 = R(r.dr, r.yRow); }
     if (G.includes('smile')) { out.SI = R(r.c11, r.edge(r.c11)); if (r.gumVis(r.c11)) out.SZ = R(r.c11, r.upper(r.c11)); else hid.SZ = true; }
     if (G.includes('teeth')) {
@@ -831,13 +835,17 @@ function findings(s, info = S.c.info) {
     const auto = plSideAuto(m), sel = s.ref?.pl || '', side = sel === 'both' ? '' : sel || auto;
     let prop = both;
     if (!side && m.h13 != null && m.h23 != null) { // ambos os lados: cada canino percorre metade, encontrando-se a meio
-      const t = (m.h13 + m.h23) / 2, mv = (h, tt) => `${t - h > 0 ? 'subir' : 'descer'} o ${tt} ${mmS(t - h, ap)}`;
+      const t = (m.h13 + m.h23) / 2, mv = (h, tt) => `${t - h > 0 ? 'encurtar' : 'alongar'} o ${tt} ${mmS(t - h, ap)}`;
       prop = `${mv(m.h13, '13')} e ${mv(m.h23, '23')}`; det = `Os dois caninos ficam ao mesmo nível (inclinação atual ${fmt(Math.abs(m.plDeg))}°).`;
     }
     if (side && m.h13 != null && m.h23 != null) {
       const W = side === '1Q' ? { q: '1Q', t: '13', h: m.h13 } : { q: '2Q', t: '23', h: m.h23 }, K = side === '1Q' ? { q: '2Q', t: '23', h: m.h23 } : { q: '1Q', t: '13', h: m.h13 };
       const d = K.h - W.h; // quanto o lado a corrigir tem de subir (>0) ou descer (<0) para ficar ao nível do outro
-      prop = `${d > 0 ? 'subir' : 'descer'} o ${W.t} ${mmS(d, ap)}`; det = `Nivela pelo ${K.t} (${K.q}), que está ${H(K.h)} do nível incisal dos IC; inclinação atual ${fmt(Math.abs(m.plDeg))}°.`;
+      prop = `${d > 0 ? 'encurtar' : 'alongar'} o ${W.t} ${mmS(d, ap)}`; det = `Cúspide do ${W.t} ${d > 0 ? 'mais para gengival' : 'mais para incisal'}, ao nível do ${K.t} (${K.q}), que está ${H(K.h)} do nível incisal dos IC; inclinação atual ${fmt(Math.abs(m.plDeg))}°.`;
+    }
+    // diferença improvável entre caninos (> 3 mm): quase sempre um ponto mal colocado — pedir para confirmar em vez de prescrever
+    if (m.h13 != null && m.h23 != null && Math.abs(m.h13 - m.h23) > 3) {
+      return { measured, prop: '', det: '', check: `Diferença de ${fmt(Math.abs(m.h13 - m.h23))} mm entre as cúspides do 13 e do 23 — valor improvável. Confirme os pontos 13 e 23 na foto ${slotNum(r0src(s))}.`, auto, autoLbl: auto || 'ambos', sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
     }
     return { measured, prop, det, auto, autoLbl: auto || 'ambos', side: side || (m.h13 != null ? 'ambos os lados' : 'por definir (marque os bordos dos IC)'), sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
   });
@@ -1014,6 +1022,7 @@ function refAuto(m) {
   const a = Math.abs(m.wh11 - 79), b = Math.abs(m.wh21 - 79);
   return Math.abs(a - b) < 3 ? '' : a < b ? '11' : '21';
 }
+const r0src = s => ['sorA', 'afast'].find(id => s.photos[id] && groupOk(s.photos[id], 'pl')) || 'sorA';
 const decision = (s, r) => s.decisions[r.key]?.s || 'accept';
 function decidedText(s, r) {
   if (!r.prop) return '';
@@ -2072,7 +2081,7 @@ function refreshProposta() {
       if (r.prop && r.side && d !== 'ignore') body += `<div class="sidepill">Corrigir: <b>${esc(r.side)}</b></div>`;
       if (r.prop) body += `<div class="seg" data-dec="${r.key}">${[['accept', 'Aceitar'], ['edit', 'Editar'], ['ignore', 'Ignorar']].map(([v, l]) => `<button data-v="${v}" class="${d === v ? 'on' : ''}">${l}</button>`).join('')}</div>` +
         (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>${(lp => lp.length ? `<div class="chips lchips"><span class="small muted">Usadas antes:</span>${lp.map(t => `<button class="chip learn" data-lp="${r.key}" title="${esc(t)}">${chipTxt(t)}</button>`).join('')}</div>` : '')(learnPhrases('p:' + r.key, [s.decisions[r.key]?.t ?? cap(r.prop)]))}` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>${r.det && d !== 'ignore' ? `<div class="pdet small muted">${esc(r.det)} <span class="nolab">· só na app, não vai para o técnico</span></div>` : ''}`);
-      else body += r.covered ? '<div class="small muted">Corrigido em «Exposição do IC em repouso» (comprimento de cada central).</div>' : st === 'warn' ? '<div class="small warn-t">Perto do limite — Manter (avaliar clinicamente)</div>' : '<div class="small ok-t">Dentro da referência — Manter</div>';
+      else body += r.check ? `<div class="small warn-t">⚠ ${esc(r.check)}</div>${r.src ? `<button class="ghost" data-mark="${r.src}" style="margin-top:6px">Ajustar pontos</button>` : ''}` : r.covered ? '<div class="small muted">Corrigido em «Exposição do IC em repouso» (comprimento de cada central).</div>' : st === 'warn' ? '<div class="small warn-t">Perto do limite — Manter (avaliar clinicamente)</div>' : '<div class="small ok-t">Dentro da referência — Manter</div>';
     }
     const pvb = r.src && s.photos[r.src] ? `<button class="pvbtn" data-pvk="${r.key}" title="Mostrar a foto ${slotNum(r.src)} no painel">Foto ${slotNum(r.src)}</button>` : '';
     return `<div class="fc ${st}${PV.key === r.key ? ' sel' : ''}" data-fk="${r.key}"><div class="hd"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span><b>${esc(r.crit)}</b>${pvb}<button class="info" data-ref="${r.key}" aria-label="Ver referência">i</button></div>
@@ -2440,6 +2449,7 @@ function renderExportar() {
     const miss = missing(s, o), pages = deckPages(s, o);
     el.innerHTML = `<div class="card"><h2>Exportar para o técnico</h2>
       ${miss.length ? `<ul class="warns">${miss.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : '<p class="small ok-t">✓ Pronto para exportar</p>'}
+      ${(chk => chk.length ? `<ul class="warns">${chk.map(r => `<li>${esc(r.crit)}: ${esc(r.check)} Até lá, segue como «Manter».</li>`).join('')}</ul>` : '')(findings(s).filter(r => r.check))}
       <p class="small muted">As fotos seguem a ordem do protocolo. As de sorriso máximo e com afastadores vão em duplicado: sem linhas e com a bipupilar e a linha média facial.</p>
       <label class="chk"><input type="checkbox" data-opt="marks" ${o.marks ? 'checked' : ''}> Incluir as restantes marcações (linha média dentária, plano oclusal, corredor bucal, proporções dentárias e perfil)</label>
       <label class="chk sub"><input type="checkbox" data-opt="sim" ${o.sim ? 'checked' : ''} ${o.marks ? '' : 'disabled'}> Incluir diapositivos de simulação (posição alvo sobre a foto)</label>
