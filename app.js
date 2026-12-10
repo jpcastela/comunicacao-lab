@@ -273,6 +273,11 @@ function newSession(n, prev) {
   return { id: uid(), name: `Prova ${n}`, date: today(), photos: {}, decisions: {}, cons: {}, manual: {},
     cor: prev?.cor || '', dvo: { mode: '', mm: '' }, func: { ...(prev?.func || {}) }, opt: { ...(prev?.opt || {}) }, ref: { ...(prev?.ref || {}) } };
 }
+// Fotos iniciais: um conjunto por caso (situação antes do tratamento), guardado como uma «sessão» especial (ini: true),
+// com os mesmos lugares do protocolo. Aparece lado a lado com as fotos do planeamento na Proposta e na exportação.
+const iniSess = (c = S.c) => c?.sessions.find(x => x.ini) || null;
+const iniFor = (s = sess()) => s && !s.ini ? iniSess() : null; // as fotos iniciais a comparar com esta sessão (nenhuma se esta já é a inicial)
+const iniPhoto = (s, id) => { const I = iniFor(s); return I && I.photos[id] && imgOf(I, id) ? I : null; };
 function newCase() { return { id: uid(), created: Date.now(), updated: Date.now(), info: { sexo: '', idade: '', alvo: '' }, sessions: [newSession(1)], si: 0 }; }
 async function loadSessionImgs(s, c = S.c) {
   await Promise.all(Object.keys(s.photos).map(async slot => {
@@ -1023,6 +1028,20 @@ function renderPhoto(s, id, mode = 'plain', o = {}) {
   } else if (mode !== 'plain' && p.pts) drawOverlay(ctx, p, slot, s, { lw, handles: false, sim: mode === 'sim', noRef: o.noRef });
   return c;
 }
+// Inicial | planeamento, à mesma altura, com rótulos por cima
+function cmpCanvas(s, id, mode, o = {}) {
+  const I = iniPhoto(s, id); if (!I) return null;
+  const ip = I.photos[id], islot = slotOf(id), imode = mode === 'plain' ? 'plain' : islot.face && hasRef(ip) ? 'ref' : 'plain';
+  const a = renderPhoto(I, id, imode, o), b = renderPhoto(s, id, mode, o); if (!a || !b) return b || a;
+  const H = Math.min(a.height, b.height, o.maxH || 1e9), wa = a.width * H / a.height, wb = b.width * H / b.height, gap = Math.round(H * .02), band = Math.round(H * .075);
+  const c = document.createElement('canvas'); c.width = Math.round(wa + gap + wb); c.height = H + band;
+  const x = c.getContext('2d'); x.fillStyle = o.bg || '#000'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high';
+  x.drawImage(a, 0, band, wa, H); x.drawImage(b, wa + gap, band, wb, H);
+  x.font = `700 ${Math.round(band * .5)}px ${JK ? "'Plus Jakarta Sans'," : ''} system-ui, sans-serif`; x.textBaseline = 'middle'; x.textAlign = 'center';
+  x.fillStyle = '#a3a3ab'; x.fillText('INICIAL', wa / 2, band / 2);
+  x.fillStyle = '#ff4f12'; x.fillText(`PLANEAMENTO${S.c.sessions.filter(z => !z.ini).length > 1 ? ' · ' + s.name.toUpperCase() : ''}`, wa + gap + wb / 2, band / 2);
+  return c;
+}
 function teethSvg(hl) {
   const Wd = [7, 9, 13, 18, 26, 26, 18, 13, 9, 7], Hd = [22, 24, 31, 27, 34, 34, 27, 31, 24, 22];
   let x = 120 - Wd.reduce((a, b) => a + b, 0) / 2;
@@ -1064,7 +1083,7 @@ function renderHeader() {
   $('#btnCompare').hidden = home || S.c.sessions.length < 2; $('#saveState').textContent = home ? '' : $('#saveState').textContent;
   if (home) return;
   $('#caseTitle').textContent = S.c.info.paciente || S.c.info.codigo || 'Novo caso';
-  $('#sessSel').innerHTML = S.c.sessions.map((s, i) => `<option value="${i}" ${i === S.c.si ? 'selected' : ''}>${esc(s.name)}</option>`).join('') + '<option value="new">+ Nova prova</option>';
+  $('#sessSel').innerHTML = S.c.sessions.map((s, i) => `<option value="${i}" ${i === S.c.si ? 'selected' : ''}>${esc(s.name)}</option>`).join('') + '<option value="new">+ Nova prova</option>' + (iniSess() ? '' : '<option value="ini">+ Fotos iniciais</option>');
 }
 function go(step, hist = 'replace') {
   if (!S.c) return;
@@ -1122,7 +1141,7 @@ async function openCase(id, step = 'caso', hist = 'push') {
   for (const s of c.sessions) {
     for (const id of Object.keys(s.photos)) if (!slotOf(id)) { delete s.photos[id]; DB.del('blobs', bk(s.id, id, c.id)).catch(() => {}); } // posições retiradas do protocolo
     s.decisions ||= {}; s.cons ||= {}; s.manual ||= {}; s.func ||= {}; s.opt ||= {}; s.ref ||= {}; s.dvo ||= { mode: '', mm: '' }; }
-  await loadSessionImgs(sess());
+  await loadSessionImgs(sess()); if (iniSess()) await loadSessionImgs(iniSess());
   $('#home').hidden = true; $('#casePage').hidden = false; $('#saveState').textContent = 'Guardado ✓';
   go(STEPS.some(x => x[0] === step) || step === 'comparar' ? step : 'caso', hist);
 }
@@ -1134,15 +1153,21 @@ async function deleteCase(id) {
   await DB.del('cases', id); toast('Caso apagado'); showHome();
 }
 async function switchSession(i) {
-  S.c.si = i; S.cmp = null; ED.slot = null; await loadSessionImgs(sess()); save(); renderHeader(); go(S.step === 'comparar' ? 'fotos' : S.step);
+  S.c.si = i; S.cmp = null; ED.slot = null; await loadSessionImgs(sess()); if (iniSess()) await loadSessionImgs(iniSess()); save(); renderHeader(); go(S.step === 'comparar' ? 'fotos' : S.step);
 }
 async function addSession() {
-  const prev = sess(), s = newSession(S.c.sessions.length + 1, prev);
+  const prev = sess().ini ? S.c.sessions.filter(x => !x.ini).at(-1) : sess(), s = newSession(S.c.sessions.filter(x => !x.ini).length + 1, prev);
   S.c.sessions.push(s); S.c.si = S.c.sessions.length - 1; ED.slot = null; save(); toast(`${s.name} criada — carregue as fotos desta consulta`, 'ok'); renderHeader(); go('fotos');
+}
+async function addIni() {
+  if (iniSess()) return switchSession(S.c.sessions.indexOf(iniSess()));
+  const s = { ...newSession(0), ini: true, name: 'Fotos iniciais' }; S.c.backSi = S.c.sessions[S.c.si]?.id;
+  S.c.sessions.unshift(s); S.c.si = 0; ED.slot = null; save(); toast('Carregue as fotos iniciais (antes do tratamento)', 'ok'); renderHeader(); go('fotos');
 }
 async function deleteSession(i) {
   const s = S.c.sessions[i];
-  if (!await ask(`Apagar «${s.name}» e as fotografias desta prova? Esta ação não pode ser desfeita.`, 'Apagar', true)) return;
+  if (S.c.sessions.length < 2) { toast('O caso precisa de pelo menos uma prova', 'bad'); return; }
+  if (!await ask(`Apagar «${s.name}» e as fotografias ${s.ini ? 'iniciais' : 'desta prova'}? Esta ação não pode ser desfeita.`, 'Apagar', true)) return;
   for (const slot of Object.keys(s.photos)) { await DB.del('blobs', bk(s.id, slot)); S.imgs.delete(bk(s.id, slot)); }
   S.c.sessions.splice(i, 1); S.c.si = Math.min(S.c.si, S.c.sessions.length - 1); ED.slot = null;
   await loadSessionImgs(sess()); save(); renderHeader(); go('caso');
@@ -1173,6 +1198,11 @@ function renderCaso() {
 }
 
 // ================= passo 2: fotos =================
+function iniBanner() {
+  const s = sess(), I = iniSess(), n = I ? Object.keys(I.photos).length : 0;
+  if (s.ini) return `<div class="inibar on"><div><b>Fotos iniciais</b><span class="small muted">Situação antes do tratamento. Ficam lado a lado com as fotos do planeamento na Proposta e no ficheiro exportado. Use os mesmos enquadramentos do protocolo.</span></div><button class="primary" data-ini="back">Voltar ao planeamento ›</button></div>`;
+  return `<div class="inibar"><div><b>Fotos iniciais</b><span class="small muted">${I ? `${n} foto${n === 1 ? '' : 's'} — aparecem lado a lado com estas na Proposta e na exportação.` : 'Opcional: carregue as fotos de antes do tratamento para as comparar lado a lado com as do planeamento.'}</span></div><button data-ini="add">${I ? 'Ver ou alterar' : '+ Carregar fotos iniciais'}</button></div>`;
+}
 function renderFotos() {
   setTimeout(alignLater, 0); // casos antigos: orientar os close-ups que ainda não foram orientados
   const el = $('[data-step=fotos]');
@@ -1180,8 +1210,10 @@ function renderFotos() {
       <div style="margin-top:10px"><button class="primary" data-act="pick">${coarse ? 'Escolher ou tirar fotos' : 'Escolher fotos'}</button></div>
       <p class="small muted">As fotos de face e de perfil são reconhecidas automaticamente; as restantes são ordenadas pelo nome do ficheiro. Toque numa foto para a ver, substituir ou mover.</p></div>
     <div class="proc" id="proc" hidden><div class="bar"><i></i></div><span></span></div>
-    <div id="qsum"></div><div class="slots" id="slots"></div>
+    ${iniBanner()}<div id="qsum"></div><div class="slots" id="slots"></div>
     <div class="next"><button data-go="caso">‹ Caso</button><button class="primary" data-go="marcar">Continuar para a marcação ›</button></div>`;
+  $('[data-ini=add]', el)?.addEventListener('click', addIni);
+  $('[data-ini=back]', el)?.addEventListener('click', () => { const i = S.c.sessions.findIndex(x => x.id === S.c.backSi && !x.ini); switchSession(i >= 0 ? i : S.c.sessions.findIndex(x => !x.ini)); });
   const drop = $('#drop');
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
@@ -1671,7 +1703,7 @@ function renderProposta() {
 }
 // Painel de fotos no passo Proposta: ver a foto do critério enquanto se valida ou edita a proposta.
 // Modos: sem linhas, linhas e pontos marcados, simulação da posição pretendida (quando existe). Toque na foto para ampliar.
-const PV = { slot: null, key: null, mode: 'lines', zoom: 1, hide: false };
+const PV = { slot: null, key: null, mode: 'lines', zoom: 1, hide: false, ini: false };
 function pvSlots(s, rows) {
   const used = new Set((rows || []).map(r => r.src).filter(Boolean));
   const all = SLOTS.map(o => o.id).concat(extraIds(s)).filter(id => s.photos[id] && imgOf(s, id));
@@ -1694,8 +1726,9 @@ function renderPView(rows) {
     <div class="pv-tabs" role="tablist">${ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('')}</div>
     <div class="pv-stage"><div class="pv-img" id="pvImg" title="Toque para ampliar"></div>
     <div class="pv-f">${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : '<span class="small muted">Foto sem marcações</span>'}
-      <span class="sp"></span>${slot.groups ? `<button class="ghost" data-mark="${id}">Ajustar pontos</button>` : ''}<button class="ghost" data-pva="full">Ampliar</button></div></div></div>`;
-  if (!PV.hide) { const c = renderPhoto(s, id, mode, { maxW: 1800 }); if (c) mountZoom($('#pvImg'), c); }
+      <span class="sp"></span>${iniFor(s) ? `<button class="ghost${PV.ini ? ' on' : ''}" data-pva="ini" aria-pressed="${PV.ini}" ${iniPhoto(s, id) ? '' : 'disabled title="Sem foto inicial deste enquadramento"'}>Inicial lado a lado</button>` : ''}${slot.groups ? `<button class="ghost" data-mark="${id}">Ajustar pontos</button>` : ''}<button class="ghost" data-pva="full">Ampliar</button></div></div></div>`;
+  if (!PV.hide) { const c = (PV.ini && cmpCanvas(s, id, mode, { maxW: 1400 })) || renderPhoto(s, id, mode, { maxW: 1800 }); if (c) mountZoom($('#pvImg'), c); }
+  $('[data-pva=ini]', el)?.addEventListener('click', () => { PV.ini = !PV.ini; renderPView(); });
   const tabs = $('.pv-tabs', el), on = $('.pv-tabs .on', el); if (tabs && on) requestAnimationFrame(() => { tabs.scrollLeft = on.getBoundingClientRect().left - tabs.getBoundingClientRect().left + tabs.scrollLeft - 8; });
   for (const b of $$('[data-pvs]', el)) b.onclick = () => { PV.slot = b.dataset.pvs; PV.key = null; PV.zoom = 1; for (const o of $$('#fcards .fc')) o.classList.remove('sel'); renderPView(); };
   for (const b of $$('[data-pvm]', el)) b.onclick = () => { PV.mode = b.dataset.pvm; renderPView(); };
@@ -1713,8 +1746,10 @@ function pvFull(rows) {
     const mode = !canLines ? 'plain' : PV.mode === 'sim' && !canSim ? 'lines' : PV.mode;
     $('#pvT', dlg).textContent = `${slotNum(id)}. ${slot.t}`;
     $('#pvTabs', dlg).innerHTML = ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('');
-    $('#pvFm', dlg).innerHTML = canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : '';
-    const c = renderPhoto(s, id, mode, { maxW: 3200 }); if (c) mountZoom($('#pvBig', dlg), c);
+    const hasIni = !!iniPhoto(s, id);
+    $('#pvFm', dlg).innerHTML = `${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : ''}${iniFor(s) ? `<div class="seg"><button data-pvi class="${PV.ini && hasIni ? 'on' : ''}" aria-pressed="${PV.ini && hasIni}" ${hasIni ? '' : 'disabled title="Sem foto inicial deste enquadramento"'}>Inicial lado a lado</button></div>` : ''}`;
+    const c = (PV.ini && cmpCanvas(s, id, mode, { maxW: 2400 })) || renderPhoto(s, id, mode, { maxW: 3200 }); if (c) mountZoom($('#pvBig', dlg), c);
+    $('[data-pvi]', dlg)?.addEventListener('click', () => { PV.ini = !PV.ini; show(id); });
     for (const b of $$('[data-pvs]', dlg)) b.onclick = () => show(b.dataset.pvs);
     for (const b of $$('[data-pvm]', dlg)) b.onclick = () => { PV.mode = b.dataset.pvm; show(id); };
     const on = $('#pvTabs .on', dlg), tabs = $('#pvTabs', dlg); if (on) tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - 8;
@@ -1913,6 +1948,7 @@ function photoPlan(s, o) {
     if (o.marks && sl.lines && (sl.face || groupOk(p, 'prof'))) out.push({ kind: 'photo', slot: sl.id, mode: 'lines' });
     else if (REF_SLOTS.includes(sl.id) && hasRef(p)) out.push({ kind: 'photo', slot: sl.id, mode: 'ref' });
     if (o.marks && o.sim && hasSim(p, sl, s)) out.push({ kind: 'photo', slot: sl.id, mode: 'sim' });
+    if (o.ini !== false && iniPhoto(s, sl.id)) out.push({ kind: 'photo', slot: sl.id, mode: 'cmp' }); // inicial | planeamento
   }
   for (const id of extraIds(s)) if (imgOf(s, id)) out.push({ kind: 'photo', slot: id, mode: 'plain' }); // todas as fotos submetidas
   return out;
@@ -1950,7 +1986,7 @@ function deckPages(s, o, meas = measurer()) {
 }
 const slidePlan = (s, o) => deckPages(s, o);
 
-const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida' };
+const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida', cmp: 'inicial e planeamento' };
 const photoCaption = (id, mode) => isExtra(id) ? `Foto ${slotNum(id)} · Foto adicional` : `Foto ${slotNum(id)} · ${slotOf(id).t.replace('Face — ', '').replace(/^./, c => c.toUpperCase())}${PHOTO_CAP[mode] ? ` — ${PHOTO_CAP[mode]}` : ''}`;
 const fileBase = (s, o) => `ProsthoPlan - ${((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '')}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}`;
 // Logótipo «Prostho | Plan.»: a barra laranja entre as duas palavras evoca a linha média; o ponto final é laranja.
@@ -2018,8 +2054,8 @@ function drawPage(sf, pg, n, N, s, o, ctx) {
   } else {
     chrome(photoCaption(pg.slot, pg.mode));
     // PowerPoint: bipupilar e linha média facial como linhas próprias sobre a foto (podem ser movidas no PowerPoint); no PDF ficam na imagem
-    const p = s.photos[pg.slot], slot = slotOf(pg.slot), vec = !!sf.vector && pg.mode !== 'plain' && slot.face && hasRef(p);
-    const c = renderPhoto(s, pg.slot, pg.mode, { anon: o.anon, bg: '#000000', maxW: ctx.maxW, noRef: vec });
+    const p = s.photos[pg.slot], slot = slotOf(pg.slot), vec = !!sf.vector && pg.mode !== 'plain' && pg.mode !== 'cmp' && slot.face && hasRef(p);
+    const c = pg.mode === 'cmp' ? cmpCanvas(s, pg.slot, 'plain', { anon: o.anon, bg: '#000000', maxW: ctx.maxW }) : renderPhoto(s, pg.slot, pg.mode, { anon: o.anon, bg: '#000000', maxW: ctx.maxW, noRef: vec });
     if (!c) return;
     const top = 1.12, bh = SH - top - .72, bw = SW - 2 * M, k = Math.min(bw / c.width, bh / c.height), w = c.width * k, h = c.height * k, x0 = M + (bw - w) / 2, y0 = top + (bh - h) / 2;
     sf.image(c.toDataURL('image/jpeg', .92), x0, y0, w, h, photoCaption(pg.slot, pg.mode));
@@ -2142,6 +2178,7 @@ function renderExportar() {
       <p class="small muted">As fotos seguem a ordem do protocolo. As de sorriso máximo e com afastadores vão em duplicado: sem linhas e com a bipupilar e a linha média facial.</p>
       <label class="chk"><input type="checkbox" data-opt="marks" ${o.marks ? 'checked' : ''}> Incluir as restantes marcações (linha média dentária, plano oclusal, corredor bucal, proporções dentárias e perfil)</label>
       <label class="chk sub"><input type="checkbox" data-opt="sim" ${o.sim ? 'checked' : ''} ${o.marks ? '' : 'disabled'}> Incluir diapositivos de simulação (posição alvo sobre a foto)</label>
+      ${iniFor(s) ? `<label class="chk"><input type="checkbox" data-opt="ini" ${o.ini !== false ? 'checked' : ''}> Incluir as fotos iniciais lado a lado com as do planeamento</label>` : ''}
       <div class="brandup"><div class="bprev${S.settings.brand?.plate ? ' plate' : ''}">${brandLogo() ? `<img src="${brandLogo().logo}" alt="Logótipo da clínica">` : '<span class="small muted">Sem logótipo</span>'}</div>
         <div><b>Logótipo da clínica</b><p class="small muted" style="margin:4px 0 8px">Aparece na capa e no cabeçalho de cada página do PowerPoint e do PDF. Um PNG ou SVG com fundo transparente fica melhor.</p>
         <div class="acts" style="margin:0"><button data-blogo>${brandLogo() ? 'Trocar logótipo' : 'Carregar logótipo'}</button>${brandLogo() ? '<button data-blogorm>Remover</button>' : ''}</div>
@@ -2155,10 +2192,10 @@ function renderExportar() {
     $('[data-blogo]', el).onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/png,image/jpeg,image/webp,image/svg+xml'; f.onchange = async () => { if (!f.files[0]) return; try { S.settings.brand = await prepLogo(f.files[0]); saveSettings(); toast('Logótipo guardado', 'ok'); draw(); } catch (e) { console.error(e); toast('Não foi possível ler essa imagem', 'bad'); } }; f.click(); };
     $('[data-blogorm]', el)?.addEventListener('click', () => { delete S.settings.brand; saveSettings(); draw(); });
     $('[data-bplate]', el)?.addEventListener('change', e => { S.settings.brand.plate = e.target.checked; saveSettings(); draw(); });
-    const wrap = $('#slides'), K = { plain: '', ref: 'bipupilar + LM', lines: 'marcações', sim: 'simulação' };
+    const wrap = $('#slides'), K = { plain: '', ref: 'bipupilar + LM', lines: 'marcações', sim: 'simulação', cmp: 'inicial | planeamento' };
     pages.forEach((it, n) => {
       const d = document.createElement('div'); d.className = 'sl';
-      if (it.kind === 'photo') { const c = renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
+      if (it.kind === 'photo') { const c = it.mode === 'cmp' ? cmpCanvas(s, it.slot, 'plain', { maxW: 320, anon: o.anon, bg: '#000000' }) : renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
       else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover">${brandLogo() ? `<img class="blogo${brandLogo().plate ? ' plate' : ''}" src="${brandLogo().logo}" alt="">` : ''}<span class="wm">Prostho<span class="mid"></span>Plan<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
       else d.innerHTML = `<div class="tx"><b>Guidelines${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div>• <u style="text-decoration-color:#ff4f12"><b style="display:inline;font-size:inherit">${esc(b.it.l)}:</b></u> ${esc(b.it.v)}</div>`).join('')}</div>`;
       d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
@@ -2218,7 +2255,7 @@ async function importCaseFile(file) {
 async function renderComparar() {
   const c = S.c, el = $('[data-step=comparar]');
   if (c.sessions.length < 2) { el.innerHTML = `<div class="empty-state">Crie uma segunda prova para comparar a evolução entre consultas.<br><br><button class="primary" data-act="addSess">+ Nova prova</button></div>`; return; }
-  S.cmp ||= { a: c.si > 0 ? c.si - 1 : 0, b: c.si > 0 ? c.si : 1, slot: 'sorA' };
+  S.cmp ||= iniSess() && !sess().ini ? { a: c.sessions.indexOf(iniSess()), b: c.si, slot: 'sorA' } : { a: c.si > 0 ? c.si - 1 : 0, b: c.si > 0 ? c.si : 1, slot: 'sorA' };
   const A = c.sessions[S.cmp.a], B = c.sessions[S.cmp.b];
   await loadSessionImgs(A); await loadSessionImgs(B);
   const opts = sel => c.sessions.map((s, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
@@ -2289,7 +2326,7 @@ $('#fileOne').onchange = e => { const f = [...e.target.files]; e.target.value = 
 $('#fileCase').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importCaseFile(f); };
 $('#btnBack').onclick = () => history.state?.app ? history.back() : showHome();
 $('#btnCompare').onclick = () => go('comparar');
-$('#sessSel').onchange = e => { const v = e.target.value; if (v === 'new') { e.target.value = S.c.si; addSession(); } else switchSession(+v); };
+$('#sessSel').onchange = e => { const v = e.target.value; if (v === 'new') { e.target.value = S.c.si; addSession(); } else if (v === 'ini') { e.target.value = S.c.si; addIni(); } else switchSession(+v); };
 window.addEventListener('popstate', () => route());
 document.addEventListener('keydown', e => {
   if (S.step !== 'marcar' || !S.c || $('#casePage').hidden || dlg.open || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
@@ -2318,4 +2355,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, cmpCanvas, iniSess, addIni, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
