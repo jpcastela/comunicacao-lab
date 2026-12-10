@@ -1,5 +1,7 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=49';
+
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -1077,6 +1079,53 @@ function profileSvg(hl) {
 }
 const diagram = k => NEED[k]?.g === 'prof' ? profileSvg(k) : teethSvg(k);
 
+// ================= aprender: guia didático das fotografias e dos critérios =================
+const LEARN_LIST = () => [...SLOTS.filter(o => GUIDE_PHOTOS[o.id]).map(o => 'photo:' + o.id), ...Object.keys(GUIDE_CRIT).map(k => 'crit:' + k)];
+const learnTitle = k => { const [t, id] = k.split(':'); return t === 'photo' ? slotOf(id).t : GUIDE_CRIT[id].t; };
+const LQ = {}; // respostas do «Teste-se» nesta sessão
+function openLearn(start) {
+  const list = LEARN_LIST(); let cur = list.includes(start) ? start : list[0];
+  openDlg(`<div class="lrn-dlg"><div class="pv-top"><b>Aprender</b><span class="small muted hide-m">Para que serve cada fotografia e cada critério</span><span class="sp"></span><button class="ghost" data-x aria-label="Fechar">✕</button></div>
+    <div class="lrn-body"><nav class="lrn-nav" id="lrnNav"></nav><article class="lrn-main" id="lrnMain"></article></div></div>`, 'full');
+  const nav = $('#lrnNav', dlg), main = $('#lrnMain', dlg);
+  nav.innerHTML = `<div class="lrn-sec">Fotografias</div>${SLOTS.filter(o => GUIDE_PHOTOS[o.id]).map(o => `<button data-lk="photo:${o.id}"><span class="n">${slotNum(o.id)}</span>${esc(shortT(o.id))}</button>`).join('')}
+    <div class="lrn-sec">Critérios</div>${Object.entries(GUIDE_CRIT).map(([k, c]) => `<button data-lk="crit:${k}"><span class="n dot"></span>${esc(c.t)}</button>`).join('')}`;
+  const chipP = id => `<button class="chip" data-lk="photo:${id}">${slotNum(id)} · ${esc(shortT(id))}</button>`;
+  const chipC = k => GUIDE_CRIT[k] ? `<button class="chip" data-lk="crit:${k}">${esc(GUIDE_CRIT[k].t)}</button>` : '';
+  const quiz = (k, q) => { const a = LQ[k];
+    return `<section class="lrn-q"><h3>Teste-se</h3><p>${esc(q.q)}</p><div class="lrn-opts">${q.o.map((t, i) => `<button data-qa="${i}" class="${a == null ? '' : i === q.a ? 'right' : i === a ? 'wrong' : 'dim'}" ${a == null ? '' : 'disabled'}>${esc(t)}</button>`).join('')}</div>
+      ${a == null ? '' : `<div class="lrn-fb ${a === q.a ? 'ok' : 'no'}"><b>${a === q.a ? 'Certo.' : 'Não é bem assim.'}</b> ${esc(q.why)} <button class="linkb" data-qr>Responder de novo</button></div>`}</section>`; };
+  const show = k => {
+    cur = k; const [t, id] = k.split(':'), i = list.indexOf(k), prev = list[i - 1], next = list[i + 1];
+    for (const b of $$('[data-lk]', nav)) b.classList.toggle('on', b.dataset.lk === k);
+    let h;
+    if (t === 'photo') {
+      const g = GUIDE_PHOTOS[id];
+      h = `<div class="lrn-kicker">Fotografia ${slotNum(id)}</div><h2>${esc(slotOf(id).t)}</h2>
+        <div class="lrn-hero"><div class="lrn-art">${guideArt(id)}</div><div class="lrn-goal"><span>Objetivo</span><p>${esc(g.goal)}</p></div></div>
+        <div class="lrn-cols"><section><h3>Como tirar</h3><ol>${g.take.map(x => `<li>${esc(x)}</li>`).join('')}</ol></section>
+        <section><h3>Erros frequentes</h3><ul class="lrn-err">${g.errors.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section></div>
+        <section class="lrn-app"><h3>No ProsthoPlan</h3><p>${esc(g.app)}</p>${g.uses.length ? `<div class="chips"><span class="small muted">Serve para:</span>${g.uses.map(chipC).join('')}</div>` : ''}</section>`
+        + quiz(k, g.q);
+    } else {
+      const c = GUIDE_CRIT[id], art = c.art ? (NEED[c.art]?.g === 'prof' ? profileSvg(c.art) : teethSvg(c.art)) : guideArt(id === 'dvo' ? 'rep' : 'ioE');
+      h = `<div class="lrn-kicker">Critério</div><h2>${esc(c.t)}</h2>
+        <div class="lrn-hero"><div class="lrn-art sm">${art}</div><div class="lrn-goal"><span>O que é</span><p>${esc(c.what)}</p></div></div>
+        <div class="lrn-cols"><section><h3>Porque importa</h3><p>${esc(c.why)}</p></section><section><h3>Valores de referência</h3><p>${esc(c.normal)}</p></section></div>
+        <div class="lrn-cols"><section><h3>Como a app mede</h3><p>${esc(c.how)}</p></section><section><h3>Como corrigir</h3><p>${esc(c.fix)}</p></section></div>
+        <section class="lrn-app"><div class="chips"><span class="small muted">Fotografias usadas:</span>${c.src.map(chipP).join('')}</div></section>` + quiz(k, c.q);
+    }
+    main.innerHTML = h + `<div class="lrn-pn">${prev ? `<button data-lk="${prev}">‹ ${esc(learnTitle(prev))}</button>` : '<span></span>'}${next ? `<button class="primary" data-lk="${next}">${esc(learnTitle(next))} ›</button>` : ''}</div>`;
+    main.scrollTop = 0;
+    for (const b of $$('[data-qa]', main)) b.onclick = () => { LQ[k] = +b.dataset.qa; show(k); };
+    $('[data-qr]', main)?.addEventListener('click', () => { delete LQ[k]; show(k); });
+    nav.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
+  const onLk = e => { const b = e.target.closest('[data-lk]'); if (b) { e.stopPropagation(); show(b.dataset.lk); } };
+  dlg.addEventListener('click', onLk); dlg.addEventListener('close', () => dlg.removeEventListener('click', onLk), { once: true });
+  show(cur);
+}
+
 // ================= navegação =================
 const STEPS = [['caso', 'Caso'], ['fotos', 'Fotos'], ['marcar', 'Marcação'], ['proposta', 'Proposta'], ['exportar', 'Exportar']];
 function stepStatus(id) {
@@ -1276,8 +1325,9 @@ function renderSlots() {
     }
     const cp = document.createElement('div'); cp.className = 'cp';
     cp.innerHTML = `<div><span class="muted">${i + 1}.</span> ${esc(slot.t)}</div>${slot.d && !s.ini ? `<div class="d">${esc(slot.d)}</div>` : ''}${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}`;
+    if (GUIDE_PHOTOS[slot.id]) th.insertAdjacentHTML('beforeend', `<button class="qmark" data-learn="photo:${slot.id}" aria-label="Para que serve esta foto?" title="Para que serve esta foto?">?</button>`);
     d.append(th, cp);
-    d.onclick = () => p ? photoSheet(slot.id) : pickFor(slot.id);
+    d.onclick = e => { if (e.target.closest('[data-learn]')) return; p ? photoSheet(slot.id) : pickFor(slot.id); };
     d.ondragstart = e => e.dataTransfer.setData('text/slot', slot.id);
     d.ondragover = e => { e.preventDefault(); d.classList.add('over'); };
     d.ondragleave = () => d.classList.remove('over');
@@ -1414,6 +1464,7 @@ function photoSheet(id) {
   openDlg(`<div class="dlg"><div class="dlg-h"><b>${slotNum(id)}. ${esc(slot.t)}</b><button class="ghost" data-x aria-label="Fechar">✕</button></div>
     <div class="sheet-img"></div>
     ${q.length ? `<ul class="warns">${q.map(([k, t]) => `<li class="${k}">${esc(t)}</li>`).join('')}</ul>` : '<p class="small ok-t">✓ Sem avisos de qualidade</p>'}
+    ${GUIDE_PHOTOS[id] ? `<button class="linkb" data-learn="photo:${id}">Para que serve esta foto? ›</button>` : ''}
     ${slot.alignTo ? '<div class="alnbox"></div>' : ''}
     <p class="small muted" style="margin:0">${esc(p.name || '')} · ${p.W}×${p.H} px</p>
     <div class="acts">${slot.groups && !s.ini ? '<button class="primary" data-a="mark">Marcar pontos</button>' : ''}
@@ -1828,7 +1879,7 @@ function refreshProposta() {
     }
     const pvb = r.src && s.photos[r.src] ? `<button class="pvbtn" data-pvk="${r.key}" title="Mostrar a foto ${slotNum(r.src)} no painel">Foto ${slotNum(r.src)}</button>` : '';
     return `<div class="fc ${st}${PV.key === r.key ? ' sel' : ''}" data-fk="${r.key}"><div class="hd"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span><b>${esc(r.crit)}</b>${pvb}<button class="info" data-ref="${r.key}" aria-label="Ver referência">i</button></div>
-      <div class="ref" id="ref-${r.key}" hidden>${esc(r.ref)}</div>${body}</div>`;
+      <div class="ref" id="ref-${r.key}" hidden>${esc(r.ref)}${GUIDE_CRIT[r.key] ? ` <button class="linkb" data-learn="crit:${r.key}">Aprender este critério ›</button>` : ''}</div>${body}</div>`;
   }).join('');
   for (const ta of $$('[data-dect]')) { ta.addEventListener('input', () => { s.decisions[ta.dataset.dect] = { s: 'edit', t: ta.value }; save(); updateConsValues(); }); ta.addEventListener('change', () => learnTxt('p:' + ta.dataset.dect, ta.value)); }
   for (const b of $$('[data-lp]')) b.onclick = () => { s.decisions[b.dataset.lp] = { s: 'edit', t: b.title }; save(); refreshProposta(); };
@@ -2294,7 +2345,7 @@ async function renderComparar() {
 
 // ================= eventos globais =================
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-go],[data-act],[data-mark],[data-key],[data-ed],[data-ref],[data-phrase],[data-dec] button,[data-reft] button,[data-open],[data-cmenu],[data-sopen],[data-sdel],[data-reset],[data-pf]');
+  const t = e.target.closest('[data-go],[data-act],[data-mark],[data-key],[data-ed],[data-ref],[data-phrase],[data-dec] button,[data-reft] button,[data-open],[data-cmenu],[data-sopen],[data-sdel],[data-reset],[data-pf],[data-learn]');
   if (!t) return;
   const d = t.dataset;
   if (d.cmenu) { e.stopPropagation(); return caseMenu(d.cmenu); }
@@ -2305,6 +2356,7 @@ document.addEventListener('click', async e => {
   if (d.ed) return editorAction(d.ed);
   if (d.key) { ED.active = d.key; renderGuide(); renderSide(); toast(`Toque na foto para colocar: ${NEED[d.key].name}`); return; }
   if (d.ref) { const r = $('#ref-' + d.ref); r.hidden = !r.hidden; return; }
+  if (d.learn) return openLearn(d.learn);
   if (d.sopen) return switchSession(+d.sopen);
   if (d.sdel) return deleteSession(+d.sdel);
   if (d.reset) { const s = sess(); delete s.manual[d.reset]; delete s.cons[d.reset]; save(); updateConsValues(); return; }
@@ -2343,6 +2395,7 @@ $('#fileOne').onchange = e => { const f = [...e.target.files]; e.target.value = 
 $('#fileCase').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importCaseFile(f); };
 $('#btnBack').onclick = () => history.state?.app ? history.back() : showHome();
 $('#btnCompare').onclick = () => go('comparar');
+$('#btnLearn').onclick = () => openLearn(S.c && S.step === 'fotos' ? 'photo:entre' : 'photo:rep');
 $('#sessSel').onchange = e => { const v = e.target.value; if (v === 'new') { e.target.value = S.c.si; addSession(); } else if (v === 'ini') { e.target.value = S.c.si; addIni(); } else switchSession(+v); };
 window.addEventListener('popstate', () => route());
 document.addEventListener('keydown', e => {
