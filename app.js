@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=53';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=54';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -53,7 +53,7 @@ const GROUPS = {
     ['D1', 'último 1Q', 'Último dente visível — 1Q', 'Toque na face vestibular mais lateral do último dente visível à esquerda na imagem (lado direito do paciente).'],
     ['D2', 'último 2Q', 'Último dente visível — 2Q', 'Toque na face vestibular mais lateral do último dente visível à direita na imagem.']] },
   rest: { t: 'Exposição em repouso', letter: 'R', col: '#c58bff', auto: ['RL'], need: [
-    ['RI', 'bordo IC', 'Bordo incisal do IC', 'Toque no bordo incisal do 11 (ou do 21) visível em repouso.']] },
+    ['RI', 'bordo IC', 'Bordo incisal do IC', 'Toque no bordo incisal do 11 ou do 21 visível em repouso e indique abaixo qual dos dois marcou.']] },
   smile: { t: 'Exposição no sorriso', letter: 'S', col: '#c58bff', auto: ['SL'], need: [
     ['SI', 'bordo 11', 'Bordo incisal do 11', 'Toque no ponto médio do bordo incisal do 11.'],
     ['SZ', 'zénite 11', 'Zénite gengival do 11', 'Toque no ponto mais apical da margem gengival do 11. Se o lábio o cobrir, use «Zénite não visível».']] },
@@ -506,7 +506,7 @@ function toothPx(s) {
   const D = dispPts(p, slot), t = [0, 1, 2, 3, 4, 5, 6].map(i => D['T' + i].x).sort((a, b) => a - b);
   let [z1, z2] = [D.Z1, D.Z2]; if (z1.x > z2.x) [z1, z2] = [z2, z1];
   let [i1, i2] = [D.I1, D.I2]; if (i1.x > i2.x) [i1, i2] = [i2, i1];
-  return { p, w11: t[3] - t[2], w21: t[4] - t[3], h11: i1.y - z1.y, h21: i2.y - z2.y };
+  return { p, w11: t[3] - t[2], w21: t[4] - t[3], h11: i1.y - z1.y, h21: i2.y - z2.y, i11: i1.y, i21: i2.y };
 }
 function toothCal(s) {
   const c = s.calTooth; if (!c?.mm || !c.t || !c.dim) return null;
@@ -760,10 +760,16 @@ function findings(s, info = S.c.info) {
     tg ? `alvo ${fmt(tg.v)} mm (sexo/idade)` : 'sexo e idade por indicar', get('entre', 'rest'), (m, ap) => {
       if (m.restMm == null) return { measured: 'sem escala' };
       if (!tg) return { measured: `${ap}${fmt(m.restMm)} mm (sem alvo: indique sexo e idade)` };
-      const d = tg.v - m.restMm;
-      return { measured: `${ap}${fmt(m.restMm)} mm (alvo ${fmt(tg.v)} mm)`,
-        prop: over(Math.abs(d), rule('restTol')) ? `${d > 0 ? 'alongar' : 'encurtar'} 11 e 21 ${mmS(d, ap)}` : '', det: `Exposição em repouso ${ap}${fmt(m.restMm)} mm → alvo ${fmt(tg.v)} mm.`, side: '11 e 21',
-        sev: ratio(Math.abs(d), rule('restTol')) };
+      // dente marcado (11 ou 21); com os bordos da foto 4, a correção do outro central é calculada pelo desnível entre os dois
+      const T = s.photos.entre?.riTooth || '11', O = T === '11' ? '21' : '11', d = tg.v - m.restMm, need = over(Math.abs(d), rule('restTol'));
+      const tp = toothPx(s), sa = tp && mmpxOf(tp.p, slotOf('afast'), s), lv = tp && sa && groupOk(tp.p, 'teeth') ? (tp['i' + T] - tp['i' + O]) * sa.mm : null; // >0: T mais comprido que O
+      const mv = (t, v) => Math.abs(v) < .25 ? `manter o ${t}` : `${v > 0 ? 'alongar' : 'encurtar'} o ${t} ${mmS(v, ap)}`;
+      let prop = '', det = `Exposição do ${T} em repouso ${ap}${fmt(m.restMm)} mm → alvo ${fmt(tg.v)} mm.`, both = false;
+      if (lv != null && (need || over(Math.abs(lv), rule('symI')))) { const dO = d + lv, a = mv(T, d), b = mv(O, dO), va = a.split(' ')[0];
+        prop = va !== 'manter' && b.startsWith(va + ' ') ? `${a} e ${b.slice(va.length + 1)}` : `${a} e ${b}`; both = true; det += ` O ${O} acompanha, corrigindo também o desnível de ${fmt(Math.abs(lv))} mm entre os bordos (foto 4).`; }
+      else if (need) { prop = `${mv(T, d)}`; det += ` O ${O} acerta-se pelos bordos 11/21 (marque a foto 4 para a app calcular).`; }
+      return { measured: `${T}: ${ap}${fmt(m.restMm)} mm (alvo ${fmt(tg.v)} mm)`, prop, det, side: both ? '11 e 21' : T, restBoth: both, riT: T,
+        sev: Math.max(ratio(Math.abs(d), rule('restTol')), both ? ratio(Math.abs(lv), rule('symI')) : 0) };
     });
 
   add('smile', 'Exposição no sorriso', 'margem', 'O sorriso médio expõe 75–100% da coroa do IC (Tjan et al. 1984); exposição gengival de 3 mm é avaliada como pouco atrativa (Kokich et al. 2006). Se o zénite estiver coberto pelo lábio, não há gengiva visível e a margem cervical / transição fica escondida no sorriso máximo; a percentagem da coroa usa a altura do 11 medida na foto com afastadores.',
@@ -831,6 +837,16 @@ function findings(s, info = S.c.info) {
       return `${O === lg ? 'encurtar' : 'alongar'} o ${O} ${mmS(m.dI, ap)}`;
     })() : '', ...refInfo(s, 'symI', m),
     sev: m.dI == null ? 0 : ratio(Math.abs(m.dI), rule('symI')) }));
+  { // bordos 11/21 vs exposição em repouso: o central marcado em repouso define o comprimento dos dois
+    const rr = rows.find(r => r.key === 'rest'), si = rows.find(r => r.key === 'symI');
+    if (rr && si?.prop && si.m) {
+      if (rr.restBoth) { si.prop = ''; si.det = ''; si.covered = true; si.sev = 0; }
+      else if (rr.riT && !rr.prop && !s.ref?.symI) {
+        const R = rr.riT, O = R === '11' ? '21' : '11', lg = si.m.dI > 0 ? '11' : '21', ap = si.m.cal ? '' : '≈';
+        Object.assign(si, { prop: halfMm(`${O === lg ? 'encurtar' : 'alongar'} o ${O} ${mmS(si.m.dI, ap)}`), det: `Nivela pelo ${R}.`, side: O, auto: R, autoLbl: `ref. ${R}`, autoWhy: `Automático: o ${R} já está no alvo de exposição em repouso` });
+      }
+    }
+  }
 
   add('prof', 'Suporte labial (perfil)', 'suporte',
     'Ângulo nasolabial: referência 102° (Legan & Burstone 1980), intervalo clínico habitual 90–110°. Linha E de Ricketts: lábio superior ≈ 4 mm e inferior ≈ 2 mm atrás da linha (adulto caucasiano). Sem calibração, a escala é transferida da foto 1 (valores em mm aproximados).',
@@ -991,7 +1007,7 @@ function drawOverlay(ctx, p, slot, s, o) {
     ctx.beginPath(); ctx.arc(q.x, q.y, big ? r * 1.35 : r, 0, 7); ctx.fillStyle = col; ctx.globalAlpha = .9; ctx.fill(); ctx.globalAlpha = 1;
     ctx.lineWidth = lw * .9; ctx.strokeStyle = '#000'; ctx.stroke();
     const L = letterOf(k); if (L && r > o.r * .7) { ctx.font = `800 ${r * 1.15}px -apple-system, Arial`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#000'; ctx.fillText(L, q.x, q.y + r * .05); }
-    if (o.labels && (near || slot.profile)) { const lbl = NEED[k]?.lbl || AUTO_LBL[k]; if (lbl && k !== 'E' && k !== 'F') txt(ctx, lbl, q.x + r * 1.5, q.y - r * 1.5, col, o.font); }
+    if (o.labels && (near || slot.profile)) { const lbl = k === 'RI' ? `bordo ${p.riTooth || '11'}` : NEED[k]?.lbl || AUTO_LBL[k]; if (lbl && k !== 'E' && k !== 'F') txt(ctx, lbl, q.x + r * 1.5, q.y - r * 1.5, col, o.font); }
   }
   if (o.aim) {
     const a = o.aim, c = o.active ? colOf(o.active) : '#fff', R = r * 2.2;
@@ -1711,6 +1727,7 @@ function onUp(e) {
   else if (g.type === 'pending' && ED.active) placeActive(toImg(g.q0));
   else draw();
 }
+const riSel = p => { const t = p.riTooth || '11'; return `<div class="risel"><span class="small muted">O bordo marcado é do</span><div class="seg">${['11', '21'].map(v => `<button data-rit="${v}" class="${t === v ? 'on' : ''}" aria-pressed="${t === v}">${v}</button>`).join('')}</div></div>`; };
 function renderGuide() {
   const g = $('#guide'); if (!g) return;
   const { s, p, slot } = curP(), ks = needKeys(slot), st = ED.undo.get(undoKey());
@@ -1725,7 +1742,7 @@ function renderGuide() {
     const n = NEED[ED.active], G = GROUPS[n.g];
     g.innerHTML = `<div class="gn">${String(ks.indexOf(ED.active) + 1).padStart(2, '0')}<small>/${String(ks.length).padStart(2, '0')}</small></div>${diagram(ED.active)}<div class="gt"><div class="gc"><span class="dot" style="background:${G.col}">${G.letter}</span>${G.t} · ponto ${ks.indexOf(ED.active) + 1} de ${ks.length}</div>
       <b>${esc(n.name)}</b><div class="small muted">${esc(n.ins)} ${coarse ? 'Deslize o dedo para afinar com a lupa e solte para colocar.' :'Clique para colocar; arraste um ponto para o ajustar; roda do rato para zoom.'}</div></div>
-      <div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button>${ED.active === 'SZ' ? '<button data-ed="hideZ">Zénite não visível</button>' : '<button data-ed="skip">Saltar ›</button>'}</div>`;
+      ${ED.active === 'RI' ? riSel(p) : ''}<div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button>${ED.active === 'SZ' ? '<button data-ed="hideZ">Zénite não visível</button>' : '<button data-ed="skip">Saltar ›</button>'}</div>`;
   } else {
     const nx = markSlots().find(o => o.id !== ED.slot && s.photos[o.id] && needKeys(o).some(k => !s.photos[o.id].moved?.[k]));
     g.innerHTML = `<div class="gt"><b>✓ Todos os pontos desta foto estão marcados</b><div class="small muted">Pode ajustar qualquer ponto arrastando-o${coarse ? '' : ' (Ctrl+Z anula)'}. Para voltar a colocar um ponto, escolha-o na lista.</div></div>
@@ -1739,7 +1756,8 @@ function renderSide() {
     return `<div class="gh"><span class="dot" style="background:${G.col}">${G.letter}</span>${G.t}</div><div class="plst">${G.need.map(([k, lbl]) =>
       `<button class="pbtn ${p.moved?.[k] ? 'done' : ''} ${ED.active === k ? 'act' : ''}" data-key="${k}">${p.hid?.[k] ? '⌀' : p.moved?.[k] ? '✓' : '○'} ${esc(lbl)}${p.hid?.[k] ? ' (coberto)' : ''}</button>`).join('')}</div>`; }).join('');
   const ks = needKeys(slot), done = ks.filter(k => p.moved?.[k]).length;
-  el.innerHTML = `<div class="card"><h2>Pontos <small>${done}/${ks.length} · toque num ponto para o (re)colocar</small></h2>${groupsHtml}</div>
+  el.innerHTML = `<div class="card"><h2>Pontos <small>${done}/${ks.length} · toque num ponto para o (re)colocar</small></h2>${groupsHtml}${slot.groups.includes('rest') ? riSel(p) : ''}</div>
+
     <div class="card"><h2>Medições desta foto</h2>${rows.length ? `<table class="mini">${rows.map(r => { const st = statusOf(r);
       return `<tr><td style="width:26px"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span></td><td><b>${esc(r.crit)}</b><br><span class="muted">${esc(r.measured)}</span>${r.prop ? `<br><span style="color:var(--accent-t)">${esc(cap(r.prop))}</span>` : ''}</td></tr>`; }).join('')}</table>`
       : '<p class="small muted" style="margin:0">Aparecem quando os pontos de um grupo estiverem todos colocados.</p>'}</div>
@@ -1927,7 +1945,7 @@ function refreshProposta() {
       if (r.prop && r.side && d !== 'ignore') body += `<div class="sidepill">Corrigir: <b>${esc(r.side)}</b></div>`;
       if (r.prop) body += `<div class="seg" data-dec="${r.key}">${[['accept', 'Aceitar'], ['edit', 'Editar'], ['ignore', 'Ignorar']].map(([v, l]) => `<button data-v="${v}" class="${d === v ? 'on' : ''}">${l}</button>`).join('')}</div>` +
         (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>${(lp => lp.length ? `<div class="chips lchips"><span class="small muted">Usadas antes:</span>${lp.map(t => `<button class="chip learn" data-lp="${r.key}" title="${esc(t)}">${chipTxt(t)}</button>`).join('')}</div>` : '')(learnPhrases('p:' + r.key, [s.decisions[r.key]?.t ?? cap(r.prop)]))}` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>${r.det && d !== 'ignore' ? `<div class="pdet small muted">${esc(r.det)} <span class="nolab">· só na app, não vai para o técnico</span></div>` : ''}`);
-      else body += st === 'warn' ? '<div class="small warn-t">Perto do limite — Manter (avaliar clinicamente)</div>' : '<div class="small ok-t">Dentro da referência — Manter</div>';
+      else body += r.covered ? '<div class="small muted">Corrigido em «Exposição do IC em repouso» (comprimento de cada central).</div>' : st === 'warn' ? '<div class="small warn-t">Perto do limite — Manter (avaliar clinicamente)</div>' : '<div class="small ok-t">Dentro da referência — Manter</div>';
     }
     const pvb = r.src && s.photos[r.src] ? `<button class="pvbtn" data-pvk="${r.key}" title="Mostrar a foto ${slotNum(r.src)} no painel">Foto ${slotNum(r.src)}</button>` : '';
     return `<div class="fc ${st}${PV.key === r.key ? ' sel' : ''}" data-fk="${r.key}"><div class="hd"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span><b>${esc(r.crit)}</b>${pvb}<button class="info" data-ref="${r.key}" aria-label="Ver referência">i</button></div>
@@ -2397,7 +2415,7 @@ async function renderComparar() {
 
 // ================= eventos globais =================
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-go],[data-act],[data-mark],[data-key],[data-ed],[data-ref],[data-phrase],[data-dec] button,[data-reft] button,[data-open],[data-cmenu],[data-sopen],[data-sdel],[data-reset],[data-pf],[data-learn]');
+  const t = e.target.closest('[data-go],[data-act],[data-mark],[data-key],[data-ed],[data-ref],[data-phrase],[data-dec] button,[data-reft] button,[data-open],[data-cmenu],[data-sopen],[data-sdel],[data-reset],[data-pf],[data-learn],[data-rit]');
   if (!t) return;
   const d = t.dataset;
   if (d.cmenu) { e.stopPropagation(); return caseMenu(d.cmenu); }
@@ -2409,6 +2427,7 @@ document.addEventListener('click', async e => {
   if (d.key) { ED.active = d.key; renderGuide(); renderSide(); toast(`Toque na foto para colocar: ${NEED[d.key].name}`); return; }
   if (d.ref) { const r = $('#ref-' + d.ref); r.hidden = !r.hidden; return; }
   if (d.learn) return openLearn(d.learn);
+  if (d.rit) { const { p } = curP(); p.riTooth = d.rit; save(); renderGuide(); renderSide(); return; }
   if (d.sopen) return switchSession(+d.sopen);
   if (d.sdel) return deleteSession(+d.sdel);
   if (d.reset) { const s = sess(); delete s.manual[d.reset]; delete s.cons[d.reset]; save(); updateConsValues(); return; }

@@ -489,3 +489,4 @@ dialog.full { width:100vw; height:100vh; height:100dvh; max-width:100vw; max-hei
 .fc .pdet { margin-top:6px; line-height:1.45; }
 .fc .pdet .nolab { opacity:.7; font-size:11px; white-space:nowrap; }
 .calgrid { grid-template-columns:auto 1fr 180px; align-items:end; } @media (max-width:800px) { .calgrid { grid-template-columns:1fr; } }
+.risel { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:10px 0 0; }
