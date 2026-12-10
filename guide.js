@@ -22,7 +22,7 @@ export const GUIDE_PHOTOS = {
       'Câmara à altura da boca e perpendicular à face (de cima ou de baixo a exposição parece diferente).',
       'Fotografar a face inteira, com os olhos visíveis (servem de escala).'],
     uses: ['rest'],
-    app: 'Marca o bordo incisal do 11 (ou 21) e a app mede quantos milímetros ficam abaixo do lábio superior, usando a íris como escala. Compara com o alvo para o sexo e a idade do paciente.',
+    app: 'Marca o bordo incisal do 11 (ou 21) e a app mede quantos milímetros ficam abaixo do lábio superior, usando a íris como escala. Compara com o alvo para o sexo e a idade do paciente. Se o bordo estiver tapado pelo lábio, use «Bordo não visível»: a exposição conta como ≤ 0 mm e a proposta indica o mínimo a alongar.',
     errors: ['Esboço de sorriso: o lábio sobe e a exposição parece maior.', 'Lábios apertados: o bordo fica escondido.', 'Câmara de cima: o bordo parece mais curto.'],
     q: { q: 'Numa mulher de 25 anos, quanto do incisivo central se espera ver em repouso?', o: ['Cerca de 3 a 3,5 mm', 'Nada — o lábio deve tapar o bordo', 'Cerca de 8 mm'], a: 0,
       why: 'Vig & Brundo (1978): mulheres ≈ 3,4 mm e menos de 30 anos ≈ 3,4 mm. A exposição diminui com a idade — aos 60 anos é quase zero.' },

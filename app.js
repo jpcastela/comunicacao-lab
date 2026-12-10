@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=55';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=56';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
