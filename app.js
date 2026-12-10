@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=50';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=51';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -691,14 +691,15 @@ function findings(s, info = S.c.info) {
   add('lm', 'Linha média dentária', 'linhaMedia',
     'Limiares de perceção por leigos: desvio ≥ 2 mm e inclinação ≥ 5° (Silva et al. 2013); a inclinação é menos tolerada do que o desvio paralelo (Kokich et al. 1999).',
     'desvio ≥ 2 mm; inclinação ≥ 5°', pick('lm'), (m, ap) => {
-      const parts = [];
+      const parts = [], det = [];
       if (m.lmMm != null && over(Math.abs(m.lmMm), rule('lmMm'))) {
         const to = Q(m.lmPx < 0), gain = to === '2Q' ? '11' : '21', lose = gain === '11' ? '21' : '11';
-        parts.push(`deslocar o contacto 11/21 ${mmS(m.lmMm, ap)} para o ${to} (até à linha média facial): o ${gain} ganha e o ${lose} perde ${mmS(m.lmMm, ap)} de largura, ou repartir a diferença pelos dentes até aos caninos`);
+        parts.push(`deslocar ${mmS(m.lmMm, ap)} para o ${to}`);
+        det.push(`O ${gain} ganha e o ${lose} perde ${mmS(m.lmMm, ap)} de largura, ou reparte-se a diferença até aos caninos.`);
       }
-      if (over(Math.abs(m.lmDeg), rule('lmDeg'))) parts.push(`endireitar o eixo 11/21 (inclinado ${fmt(Math.abs(m.lmDeg))}°, ameia incisal desviada para o ${Q(m.lmDeg > 0)}): levar a ameia incisal para o ${Q(m.lmDeg < 0)} até ficar vertical`);
+      if (over(Math.abs(m.lmDeg), rule('lmDeg'))) { parts.push(`endireitar (inclinada ${fmt(Math.abs(m.lmDeg))}°)`); det.push(`Levar a ameia incisal 11/21 para o ${Q(m.lmDeg < 0)} até ficar vertical.`); }
       return { measured: `${m.lmMm == null ? 'desvio sem escala' : Math.abs(m.lmMm) < .05 ? 'sem desvio' : mmS(m.lmMm, ap) + ' para o ' + Q(m.lmPx > 0)}; inclinação ${fmt(Math.abs(m.lmDeg))}°`,
-        prop: parts.join('; '), side: 'ambos (11 e 21)', sev: Math.max(m.lmMm == null ? 0 : ratio(Math.abs(m.lmMm), rule('lmMm')), ratio(Math.abs(m.lmDeg), rule('lmDeg'))) };
+        prop: parts.join('; '), det: det.join(' '), side: 'ambos (11 e 21)', sev: Math.max(m.lmMm == null ? 0 : ratio(Math.abs(m.lmMm), rule('lmMm')), ratio(Math.abs(m.lmDeg), rule('lmDeg'))) };
     });
 
   add('pl', 'Plano oclusal', 'plano', 'Inclinação até 2° é aceite; a partir de ≈ 3° é percetível por leigos (Silva et al. 2013). Para identificar o lado a corrigir, a altura de cada cúspide canina é comparada com o nível incisal dos IC (linha paralela à bipupilar): o habitual é a cúspide do canino ficar ao nível do bordo dos IC ou até ≈ 1,5 mm acima (arco do sorriso); critério clínico, ajustável na escolha do lado.', 'inclinação ≥ 3°', pick('pl'), (m, ap) => {
@@ -706,19 +707,19 @@ function findings(s, info = S.c.info) {
     const sideTxt = m.h13 != null && m.h23 != null ? `; 13 ${H(m.h13)} e 23 ${H(m.h23)} do nível incisal dos IC` : '';
     const measured = `${fmt(Math.abs(m.plDeg))}° em relação à bipupilar` + (Math.abs(m.plDeg) >= .05 ? `, descai para o ${low}` : '') + sideTxt;
     if (!over(Math.abs(m.plDeg), rule('plDeg'))) return { measured, prop: '', sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
-    const both = `nivelar: subir no ${low} e/ou descer no ${high} (inclinado ${fmt(Math.abs(m.plDeg))}° para o ${low}${m.plMm != null ? `; ${mmS(m.plMm, ap)} entre caninos` : ''})`;
+    const both = `nivelar (descai ${fmt(Math.abs(m.plDeg))}° para o ${low})`; let det = `Subir no ${low} e/ou descer no ${high}${m.plMm != null ? `; diferença entre caninos ${mmS(m.plMm, ap)}` : ''}.`;
     const auto = plSideAuto(m), sel = s.ref?.pl || '', side = sel === 'both' ? '' : sel || auto;
     let prop = both;
     if (!side && m.h13 != null && m.h23 != null) { // ambos os lados: cada canino percorre metade, encontrando-se a meio
-      const t = (m.h13 + m.h23) / 2, mv = (h, tt, q) => `${t - h > 0 ? 'subir' : 'descer'} ${mmS(t - h, ap)} na zona do ${tt} (${q})`;
-      prop = `corrigir ambos os lados: ${mv(m.h13, '13', '1Q')} e ${mv(m.h23, '23', '2Q')}, nivelando os caninos (inclinação atual ${fmt(Math.abs(m.plDeg))}°)`;
+      const t = (m.h13 + m.h23) / 2, mv = (h, tt) => `${t - h > 0 ? 'subir' : 'descer'} o ${tt} ${mmS(t - h, ap)}`;
+      prop = `${mv(m.h13, '13')} e ${mv(m.h23, '23')}`; det = `Os dois caninos ficam ao mesmo nível (inclinação atual ${fmt(Math.abs(m.plDeg))}°).`;
     }
     if (side && m.h13 != null && m.h23 != null) {
       const W = side === '1Q' ? { q: '1Q', t: '13', h: m.h13 } : { q: '2Q', t: '23', h: m.h23 }, K = side === '1Q' ? { q: '2Q', t: '23', h: m.h23 } : { q: '1Q', t: '13', h: m.h13 };
       const d = K.h - W.h; // quanto o lado a corrigir tem de subir (>0) ou descer (<0) para ficar ao nível do outro
-      prop = `corrigir o ${W.q}: ${d > 0 ? 'subir' : 'descer'} ${mmS(d, ap)} na zona do ${W.t}, nivelando pelo ${K.q} (o ${K.t} está ${H(K.h)} do nível incisal dos IC; inclinação atual ${fmt(Math.abs(m.plDeg))}°)`;
+      prop = `${d > 0 ? 'subir' : 'descer'} o ${W.t} ${mmS(d, ap)}`; det = `Nivela pelo ${K.t} (${K.q}), que está ${H(K.h)} do nível incisal dos IC; inclinação atual ${fmt(Math.abs(m.plDeg))}°.`;
     }
-    return { measured, prop, auto, autoLbl: auto || 'ambos', side: side || (m.h13 != null ? 'ambos os lados' : 'por definir (marque os bordos dos IC)'), sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
+    return { measured, prop, det, auto, autoLbl: auto || 'ambos', side: side || (m.h13 != null ? 'ambos os lados' : 'por definir (marque os bordos dos IC)'), sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
   });
 
   add('cb', 'Corredor bucal', 'corredor', 'Corredores mínimos são preferidos por leigos (Moore et al. 2005); acima de ≈ 15% o sorriso é avaliado como menos atrativo. Não há limite inferior definido na literatura.',
@@ -728,10 +729,11 @@ function findings(s, info = S.c.info) {
       const measured = `${fmt(m.cbT, 0)}% da largura do sorriso (${pct})`;
       if (!wide && !narrow) return { measured, prop: '', sev };
       const pl = cbPlan(m, wide, s.ref?.cb || ''), who = pl.sides.length > 1 ? 'ambos os lados' : `o ${pl.sides[0].q}`;
-      const det = pl.sides.map(x => `${x.q}: ${x.mm != null ? `${ap}${fmt(x.mm)} mm` : `${fmt(x.d, 1)}% do sorriso`}, corredor ${fmt(x.from, 0)}% → ${fmt(x.to, 0)}%`).join('; ');
-      const how = wide ? 'alargar o arco na zona de pré-molares e 1.º molar — vestibularizar e/ou dar mais volume vestibular' : 'estreitar o arco na zona de pré-molares e 1.º molar — palatinizar e/ou reduzir volume vestibular';
+      const amt = x => x.mm != null ? ` ${ap}${fmt(x.mm)} mm` : '', det = pl.sides.map(x => `${x.q}: corredor ${fmt(x.from, 0)}% → ${fmt(x.to, 0)}%`).join('; ');
+      const vb = wide ? 'alargar' : 'estreitar', how = wide ? 'Vestibularizar ou dar mais volume vestibular a pré-molares e 1.º molar' : 'Palatinizar ou reduzir o volume vestibular de pré-molares e 1.º molar';
       return { measured, sev, auto: pl.auto, autoLbl: pl.auto || 'ambos', side: pl.sides.length > 1 ? 'ambos os lados' : pl.sides[0].q,
-        prop: `corrigir ${who}: ${how} (${det}); corredor total ${fmt(m.cbT, 0)}% → ${wide ? '≤' : '≥'} ${wide ? rule('cbMax') : rule('cbMin')}%` };
+        prop: pl.sides.length > 1 ? `${vb} o arco${amt(pl.sides[0])} no 1Q e${amt(pl.sides[1])} no 2Q` : `${vb} o arco${amt(pl.sides[0])} no ${pl.sides[0].q}`,
+        det: `${how}. ${det}; total ${fmt(m.cbT, 0)}% → ${wide ? '≤' : '≥'} ${wide ? rule('cbMax') : rule('cbMin')}%.` };
     });
 
   const tg = restTarget(info);
@@ -742,7 +744,7 @@ function findings(s, info = S.c.info) {
       if (!tg) return { measured: `${ap}${fmt(m.restMm)} mm (sem alvo: indique sexo e idade)` };
       const d = tg.v - m.restMm;
       return { measured: `${ap}${fmt(m.restMm)} mm (alvo ${fmt(tg.v)} mm)`,
-        prop: over(Math.abs(d), rule('restTol')) ? `11 e 21: ${d > 0 ? 'alongar' : 'encurtar'} os bordos incisais ${mmS(d, ap)} (exposição em repouso: ${ap}${fmt(m.restMm)} → ${fmt(tg.v)} mm)` : '', side: '11 e 21',
+        prop: over(Math.abs(d), rule('restTol')) ? `${d > 0 ? 'alongar' : 'encurtar'} 11 e 21 ${mmS(d, ap)}` : '', det: `Exposição em repouso ${ap}${fmt(m.restMm)} mm → alvo ${fmt(tg.v)} mm.`, side: '11 e 21',
         sev: ratio(Math.abs(d), rule('restTol')) };
     });
 
@@ -754,7 +756,7 @@ function findings(s, info = S.c.info) {
       }
       const g = m.gingMm, cls = g > 0 || (g == null && m.expoPct >= 100) ? 'sorriso alto' : m.expoPct >= 75 ? 'sorriso médio' : 'sorriso baixo';
       return { measured: (g > 0 ? `gengiva ${mmS(g, ap)}` : `${fmt(m.expoPct ?? 0, 0)}% da coroa do IC`) + ` — ${cls}`,
-        prop: g != null && over(g, rule('ging')) ? `ambos os lados (13 a 23): rever margem cervical / transição — ${mmS(g, ap)} de gengiva visível no sorriso máximo (limite ${fmt(rule('ging'), 0)} mm)` : '', side: 'ambos os lados (13 a 23)',
+        prop: g != null && over(g, rule('ging')) ? `rever margens e transição de 13 a 23 (${mmS(g, ap)} de gengiva no sorriso)` : '', det: `Limite: ${fmt(rule('ging'), 0)} mm de gengiva visível no sorriso máximo.`, side: 'ambos os lados (13 a 23)',
         sev: g == null ? 0 : ratio(g, rule('ging')) };
     });
 
@@ -763,11 +765,11 @@ function findings(s, info = S.c.info) {
     const out = [], lo = rule('whMin'), hi = rule('whMax'), mm = v => v == null ? '' : ` ${ap}${fmt(Math.abs(v))} mm`;
     for (const [t, wh, w, h] of [['11', m.wh11, m.w11, m.h11], ['21', m.wh21, m.w21, m.h21]]) {
       const sc = w != null && h != null;
-      if (wh > hi) out.push([t, `${t} largo/curto (${fmt(wh, 0)}%): alongar${mm(sc ? w / .79 - h : null)} ou estreitar${mm(sc ? w - .79 * h : null)}`]);
-      else if (wh < lo) out.push([t, `${t} estreito/longo (${fmt(wh, 0)}%): encurtar${mm(sc ? h - w / .79 : null)} ou alargar${mm(sc ? .79 * h - w : null)}`]);
+      if (wh > hi) out.push([t, `${t}: alongar${mm(sc ? w / .79 - h : null)} ou estreitar${mm(sc ? w - .79 * h : null)}`, `${t} largo/curto (${fmt(wh, 0)}%)`]);
+      else if (wh < lo) out.push([t, `${t}: encurtar${mm(sc ? h - w / .79 : null)} ou alargar${mm(sc ? .79 * h - w : null)}`, `${t} estreito/longo (${fmt(wh, 0)}%)`]);
     }
     return { measured: `11: ${fmt(m.wh11, 0)}% · 21: ${fmt(m.wh21, 0)}%`, side: out.map(x => x[0]).join(' e '),
-      prop: out.length ? `corrigir ${out.length > 1 ? 'o 11 e o 21' : `só o ${out[0][0]}`}: ${out.map(x => x[1]).join('; ')} → largura/altura 78–80%` : '',
+      prop: out.map(x => x[1]).join('; '), det: out.length ? `${out.map(x => x[2]).join('; ')} — alvo de largura/altura 79%.` : '',
       sev: Math.max(rangeSev(m.wh11, lo, hi), rangeSev(m.wh21, lo, hi)) };
   });
   add('lc', 'Largura aparente lateral/central', 'largura', 'Vista frontal: proporção RED 70% (Ward 2001); 66% (Preston 1993); proporção áurea 62% (Levin 1978). Canino/lateral 84% (Preston 1993).',
@@ -775,10 +777,10 @@ function findings(s, info = S.c.info) {
       const bad = [], lo = rule('lcMin'), hi = rule('lcMax');
       for (const [v, t, c, q, wl, wc] of [[m.lcR, '12', '11', '1Q', m.wd[1], m.wd[2]], [m.lcL, '22', '21', '2Q', m.wd[4], m.wd[3]]]) if (v < lo || v > hi) {
         const lim = v < lo ? lo : hi, dmm = m.mm ? Math.abs(lim / 100 * wc - wl) * m.mm : null;
-        bad.push([q, `${q} — ${v < lo ? 'alargar' : 'estreitar'} o ${t}${dmm != null ? ` ${ap}${fmt(dmm)} mm` : ''} (${fmt(v, 0)}% do ${c} → ${v < lo ? '≥' : '≤'} ${lim}%)`]);
+        bad.push([q, `${v < lo ? 'alargar' : 'estreitar'} o ${t}${dmm != null ? ` ${ap}${fmt(dmm)} mm` : ''}`, `${t}/${c} ${fmt(v, 0)}% → ${v < lo ? '≥' : '≤'} ${lim}%`]);
       }
       return { measured: `12/11: ${fmt(m.lcR, 0)}% · 22/21: ${fmt(m.lcL, 0)}% (canino/lateral ${fmt(m.clR, 0)}% · ${fmt(m.clL, 0)}%)`,
-        prop: bad.length ? `corrigir ${bad.length > 1 ? 'ambos os lados' : `só o ${bad[0][0]}`}: ${bad.map(x => x[1]).join('; ')}` : '', side: bad.length > 1 ? 'ambos os lados' : bad[0]?.[0] || '',
+        prop: bad.map(x => x[1]).join('; '), det: bad.map(x => x[2]).join('; '), side: bad.length > 1 ? 'ambos os lados' : bad[0]?.[0] || '',
         sev: Math.max(rangeSev(m.lcR, rule('lcMin'), rule('lcMax')), rangeSev(m.lcL, rule('lcMin'), rule('lcMax'))) };
     });
   add('symW', 'Simetria de largura 11/21', 'largura', 'Uma diferença de 2 mm na largura de um IC é detetada por dentistas e leigos (Kokich et al. 2006).', 'diferença < 2 mm', teeth, (m, ap) => ({
@@ -789,26 +791,26 @@ function findings(s, info = S.c.info) {
       const lm = rows.find(r => r.key === 'lm')?.m, lmTo = lm?.lmMm != null && over(Math.abs(lm.lmMm), rule('lmMm')) ? Q(lm.lmPx > 0) : '', auto = lmTo && (wi === '11') === (lmTo === '2Q') ? na : '';
       const R = s.ref?.symW === 'both' ? '' : s.ref?.symW || auto, O = R === '11' ? '21' : '11';
       return { auto, autoLbl: auto ? `ref. ${auto}` : 'dividir', autoWhy: auto ? `Automático: estreitar o ${wi} também aproxima a linha média do centro` : '', side: R ? O : '11 e 21',
-        prop: R ? `${O === wi ? 'estreitar' : 'alargar'} o ${O} ${mmS(m.dW, ap)} (referência: largura do ${R})`
-          : `ambos: estreitar o ${wi} e alargar o ${na} ${mmS(m.dW / 2, ap)} cada, até ficarem iguais` };
+        prop: R ? `${O === wi ? 'estreitar' : 'alargar'} o ${O} ${mmS(m.dW, ap)}` : `estreitar o ${wi} e alargar o ${na} ${mmS(m.dW / 2, ap)} cada`,
+        det: R ? `Iguala ao ${R}.` : 'Os dois centrais ficam com a mesma largura.' };
     })() : { prop: '' }),
     sev: m.dW == null ? 0 : ratio(Math.abs(m.dW), rule('symW')) }));
   add('symZ', 'Margens cervicais 11/21', 'margem', 'Assimetrias de comprimento coronário são detetadas primeiro por ortodontistas (Kokich et al. 2006); o limiar de 1 mm é um critério clínico, ajustável.', 'desnível < 1 mm', teeth, (m, ap) => ({
     measured: m.dZ == null ? 'sem escala' : Math.abs(m.dZ) < .05 ? 'niveladas' : `desnível ${mmS(m.dZ, ap)} (${m.dZ > 0 ? '21' : '11'} mais apical)`,
     prop: m.dZ != null && over(Math.abs(m.dZ), rule('symZ')) ? (() => {
       const hi = m.dZ > 0 ? '21' : '11', lo = hi === '11' ? '21' : '11', R = refPick(s, 'symZ', m); // hi = dente com a margem mais apical; R = dente de referência
-      if (!R) return `ambos: margem do ${hi} ${mmS(m.dZ / 2, ap)} para coronal e do ${lo} ${mmS(m.dZ / 2, ap)} para apical, até ficarem niveladas`;
+      if (!R) return `margem do ${hi} ${mmS(m.dZ / 2, ap)} para coronal e do ${lo} ${mmS(m.dZ / 2, ap)} para apical`;
       const O = R === '11' ? '21' : '11';
-      return `levar a margem cervical do ${O} ${mmS(m.dZ, ap)} para ${O === hi ? 'coronal' : 'apical'} (referência: margem do ${R})`;
+      return `margem do ${O} ${mmS(m.dZ, ap)} para ${O === hi ? 'coronal' : 'apical'}`;
     })() : '', ...refInfo(s, 'symZ', m),
     sev: m.dZ == null ? 0 : ratio(Math.abs(m.dZ), rule('symZ')) }));
   add('symI', 'Bordos incisais 11/21', 'bordo', 'O limiar de 1 mm é um critério clínico, ajustável (cf. Kokich et al. 2006).', 'desnível < 1 mm', teeth, (m, ap) => ({
     measured: m.dI == null ? 'sem escala' : Math.abs(m.dI) < .05 ? 'nivelados' : `desnível ${mmS(m.dI, ap)} (${m.dI > 0 ? '11' : '21'} mais longo)`,
     prop: m.dI != null && over(Math.abs(m.dI), rule('symI')) ? (() => {
       const lg = m.dI > 0 ? '11' : '21', sh = lg === '11' ? '21' : '11', R = refPick(s, 'symI', m); // lg = dente mais longo; R = dente de referência
-      if (!R) return `ambos: encurtar o bordo do ${lg} e alongar o do ${sh} ${mmS(m.dI / 2, ap)} cada, até ficarem nivelados`;
+      if (!R) return `encurtar o ${lg} e alongar o ${sh} ${mmS(m.dI / 2, ap)} cada`;
       const O = R === '11' ? '21' : '11';
-      return `${O === lg ? 'encurtar' : 'alongar'} o bordo incisal do ${O} ${mmS(m.dI, ap)} (referência: bordo do ${R})`;
+      return `${O === lg ? 'encurtar' : 'alongar'} o ${O} ${mmS(m.dI, ap)}`;
     })() : '', ...refInfo(s, 'symI', m),
     sev: m.dI == null ? 0 : ratio(Math.abs(m.dI), rule('symI')) }));
 
@@ -823,8 +825,9 @@ function findings(s, info = S.c.info) {
       }
       const eStr = v => v == null ? 'sem escala' : `${ap}${v < 0 ? '−' : '+'}${fmt(Math.abs(v))} mm`;
       return { measured: `nasolabial ${fmt(m.nl, 0)}°; lábio sup. ${eStr(m.ls)} da linha E${m.li != null ? ` (inf. ${eStr(m.li)})` : ''}`,
-        side: 'anterior (ambos os lados)', prop: up > 0 ? `aumentar suporte do lábio superior: vestibularizar anteriores e/ou aumentar flange vestibular (${why.join('; ')})`
-          : up < 0 ? `reduzir suporte do lábio superior: palatinizar anteriores e/ou reduzir flange vestibular (${why.join('; ')})` : why.length ? `avaliar suporte labial (indicadores divergentes: ${why.join('; ')})` : '',
+        side: 'anterior (ambos os lados)', prop: up > 0 ? 'aumentar o suporte do lábio superior (anteriores mais vestibulares e/ou mais flange)'
+          : up < 0 ? 'reduzir o suporte do lábio superior (anteriores mais palatinos e/ou menos flange)' : why.length ? 'avaliar o suporte labial' : '',
+        det: up === 0 && why.length ? `Indicadores divergentes: ${why.join('; ')}.` : why.length ? cap(why.join('; ')) + '.' : '',
         sev: Math.max(rangeSev(m.nl, lo, hi), m.ls == null ? 0 : ratio(Math.abs(m.ls + 4), t)) };
     });
 
@@ -836,7 +839,7 @@ function findings(s, info = S.c.info) {
     const r = rp.thirds.low / rp.thirds.mid, d = (r - 1) * 100;
     dvo.measured = `terço inferior = ${fmt(r * 100, 0)}% do terço médio`;
     dvo.sev = ratio(Math.abs(d), rule('terTol'));
-    if (over(Math.abs(d), rule('terTol'))) dvo.prop = d < 0 ? `avaliar aumento (terço inferior = ${fmt(r * 100, 0)}% do médio)` : `avaliar redução (terço inferior = ${fmt(r * 100, 0)}% do médio)`;
+    if (over(Math.abs(d), rule('terTol'))) { dvo.prop = d < 0 ? 'avaliar aumento' : 'avaliar redução'; dvo.det = `Terço inferior = ${fmt(r * 100, 0)}% do médio — confirmar clinicamente.`; }
   }
   rows.push(dvo);
   return rows;
@@ -864,7 +867,7 @@ function cbPlan(m, wide, sel) {
   return { auto, sides };
 }
 const refPick = (s, key, m) => s.ref?.[key] === 'both' ? '' : s.ref?.[key] || refAuto(m);
-const refInfo = (s, key, m) => { const a = refAuto(m), R = refPick(s, key, m); return { auto: a, autoLbl: a ? `ref. ${a}` : 'dividir', autoWhy: a ? `Automático: o ${a} tem a proporção largura/altura mais próxima de 79%` : 'Automático: proporções semelhantes, divide-se a correção pelos dois', side: R ? (R === '11' ? '21' : '11') : '11 e 21' }; };
+const refInfo = (s, key, m) => { const a = refAuto(m), R = refPick(s, key, m); return { auto: a, autoLbl: a ? `ref. ${a}` : 'dividir', autoWhy: a ? `Automático: o ${a} tem a proporção largura/altura mais próxima de 79%` : 'Automático: proporções semelhantes, divide-se a correção pelos dois', side: R ? (R === '11' ? '21' : '11') : '11 e 21', det: R ? `Nivela pelo ${R}.` : 'Divide-se a diferença pelos dois centrais.' }; };
 // dente de referência automático (11/21): o que tem a proporção largura/altura mais próxima do ideal (≈ 79%)
 function refAuto(m) {
   if (m.wh11 == null || m.wh21 == null) return '';
@@ -1878,7 +1881,7 @@ function refreshProposta() {
       if (rs && (!rs.need || rs.need(r))) { const R = s.ref?.[r.key] || ''; body += `<div class="refsel"><span class="small muted">${rs.lbl}</span><div class="seg" data-reft="${r.key}">${[['', `Automático (${esc(r.autoLbl || 'ambos')})`], ...rs.opts].map(([v, l]) => `<button data-v="${v}" class="${R === v ? 'on' : ''}" aria-pressed="${R === v}">${l}</button>`).join('')}</div>${!R && r.autoWhy ? `<span class="small muted">${esc(r.autoWhy)}</span>` : ''}</div>`; }
       if (r.prop && r.side && d !== 'ignore') body += `<div class="sidepill">Corrigir: <b>${esc(r.side)}</b></div>`;
       if (r.prop) body += `<div class="seg" data-dec="${r.key}">${[['accept', 'Aceitar'], ['edit', 'Editar'], ['ignore', 'Ignorar']].map(([v, l]) => `<button data-v="${v}" class="${d === v ? 'on' : ''}">${l}</button>`).join('')}</div>` +
-        (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>${(lp => lp.length ? `<div class="chips lchips"><span class="small muted">Usadas antes:</span>${lp.map(t => `<button class="chip learn" data-lp="${r.key}" title="${esc(t)}">${chipTxt(t)}</button>`).join('')}</div>` : '')(learnPhrases('p:' + r.key, [s.decisions[r.key]?.t ?? cap(r.prop)]))}` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>`);
+        (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>${(lp => lp.length ? `<div class="chips lchips"><span class="small muted">Usadas antes:</span>${lp.map(t => `<button class="chip learn" data-lp="${r.key}" title="${esc(t)}">${chipTxt(t)}</button>`).join('')}</div>` : '')(learnPhrases('p:' + r.key, [s.decisions[r.key]?.t ?? cap(r.prop)]))}` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>${r.det && d !== 'ignore' ? `<div class="pdet small muted">${esc(r.det)} <span class="nolab">· só na app, não vai para o técnico</span></div>` : ''}`);
       else body += st === 'warn' ? '<div class="small warn-t">Perto do limite — Manter (avaliar clinicamente)</div>' : '<div class="small ok-t">Dentro da referência — Manter</div>';
     }
     const pvb = r.src && s.photos[r.src] ? `<button class="pvbtn" data-pvk="${r.key}" title="Mostrar a foto ${slotNum(r.src)} no painel">Foto ${slotNum(r.src)}</button>` : '';
