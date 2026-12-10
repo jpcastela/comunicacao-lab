@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=58';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=59';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -504,6 +504,7 @@ function suggestProfile(p, img, force = false) {
 // Dentro do contorno interior dos lábios (MediaPipe), separa os dentes (claros e pouco saturados) da gengiva, lábios e
 // escuro da boca; depois procura as linhas escuras verticais entre dentes (contactos), o limite superior (margens) e o
 // inferior (bordos). São sugestões: ficam por confirmar e a app aprende com as correções (como nos outros pontos automáticos).
+const SUG_V = 2;
 const LIP_IN = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95];
 function dentalAuto(p, slot, img, A = analyze(img, p.W, p.H)) {
   if (!A || !p.icPx) return null;
@@ -578,8 +579,8 @@ function dentalAuto(p, slot, img, A = analyze(img, p.W, p.H)) {
 // coloca as sugestões nos pontos ainda não confirmados da foto
 function suggestDental(p, slot, img, force = false) {
   if (!img || !landmarker || !slot.face || !slot.groups) return false;
-  if (p.sugDTried && !force) return false;
-  p.sugDTried = true;
+  if (p.sugDTried === SUG_V && !force) return false; // nova versão (ex.: pontos novos) volta a sugerir os que faltam
+  p.sugDTried = SUG_V;
   let r; try { r = dentalAuto(p, slot, img); } catch (e) { console.error(e); return false; }
   if (!r) return false;
   const G = slot.groups, out = {}, hid = {};
@@ -856,13 +857,14 @@ function findings(s, info = S.c.info) {
     if (side && m.h13 != null && m.h23 != null) {
       const W = side === '1Q' ? { q: '1Q', t: '13', h: m.h13 } : { q: '2Q', t: '23', h: m.h23 }, K = side === '1Q' ? { q: '2Q', t: '23', h: m.h23 } : { q: '1Q', t: '13', h: m.h13 };
       const d = K.h - W.h; // quanto o lado a corrigir tem de subir (>0) ou descer (<0) para ficar ao nível do outro
-      prop = `${d > 0 ? 'encurtar' : 'alongar'} o ${W.t} ${mmS(d, ap)}`; det = `Cúspide do ${W.t} ${d > 0 ? 'mais para gengival' : 'mais para incisal'}, ao nível do ${K.t} (${K.q}), que está ${H(K.h)} do nível incisal dos IC; inclinação atual ${fmt(Math.abs(m.plDeg))}°. Marque as margens dos caninos (foto 4) para a app distinguir entre deslocar o dente e mudar o comprimento.`;
+      prop = `${d > 0 ? 'encurtar' : 'alongar'} o ${W.t} ${mmS(d, ap)}`; det = `Cúspide do ${W.t} ${d > 0 ? 'mais para gengival' : 'mais para incisal'}, ao nível do ${K.t} (${K.q}), que está ${H(K.h)} do nível incisal dos IC; inclinação atual ${fmt(Math.abs(m.plDeg))}°. Sem as margens dos caninos não é possível saber se o dente deve ser deslocado inteiro ou alongado.`; var needCan = true;
     }
     // diferença improvável entre caninos (> 3 mm): quase sempre um ponto mal colocado — pedir para confirmar em vez de prescrever
     if (m.h13 != null && m.h23 != null && Math.abs(m.h13 - m.h23) > 3) {
       return { measured, prop: '', det: '', check: `Diferença de ${fmt(Math.abs(m.h13 - m.h23))} mm entre as cúspides do 13 e do 23 — valor improvável. Confirme os pontos 13 e 23 na foto ${slotNum(r0src(s))}.`, auto, autoLbl: auto || 'ambos', sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
     }
-    return { measured, prop, det, auto, autoLbl: auto || 'ambos', side: side || (m.h13 != null ? 'ambos os lados' : 'por definir (marque os bordos dos IC)'), sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
+    return { measured, prop, det, auto, autoLbl: auto || 'ambos', side: side || (m.h13 != null ? 'ambos os lados' : 'por definir (marque os bordos dos IC)'), sev: ratio(Math.abs(m.plDeg), rule('plDeg')),
+      ...(typeof needCan !== 'undefined' && s.photos.afast ? { hint: 'Marque as margens do 13 e do 23 na foto 4: a app passa a indicar se o canino deve ser deslocado inteiro (ex.: «descer o 23») ou só alongado/encurtado.', hintGo: 'afast' } : {}) };
   });
 
   add('cb', 'Corredor bucal', 'corredor', 'Corredores mínimos são preferidos por leigos (Moore et al. 2005); acima de ≈ 15% o sorriso é avaliado como menos atrativo. Não há limite inferior definido na literatura.',
@@ -2122,6 +2124,7 @@ function refreshProposta() {
       body = mv ? `<div class="ms"><span class="mv">${esc(mv[0])}</span><span class="muted">${esc(r.measured.slice(mv[0].length).replace(/^[\s;,:·]+/, ''))}</span></div>` : `<div class="ms"><span class="muted">Medido:</span> ${esc(r.measured)}</div>`;
       const rs = r.prop && REFSEL[r.key];
       if (rs && (!rs.need || rs.need(r))) { const R = s.ref?.[r.key] || ''; body += `<div class="refsel"><span class="small muted">${rs.lbl}</span><div class="seg" data-reft="${r.key}">${[['', `Automático (${esc(r.autoLbl || 'ambos')})`], ...rs.opts].map(([v, l]) => `<button data-v="${v}" class="${R === v ? 'on' : ''}" aria-pressed="${R === v}">${l}</button>`).join('')}</div>${!R && r.autoWhy ? `<span class="small muted">${esc(r.autoWhy)}</span>` : ''}</div>`; }
+      if (r.hint) body += `<div class="hintbox small"><span>⚠ ${esc(r.hint)}</span><button class="ghost" data-mark="${r.hintGo}">Marcar margens</button></div>`;
       if (r.prop && r.side && d !== 'ignore') body += `<div class="sidepill">Corrigir: <b>${esc(r.side)}</b></div>`;
       if (r.prop) body += `<div class="seg" data-dec="${r.key}">${[['accept', 'Aceitar'], ['edit', 'Editar'], ['ignore', 'Ignorar']].map(([v, l]) => `<button data-v="${v}" class="${d === v ? 'on' : ''}">${l}</button>`).join('')}</div>` +
         (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>${(lp => lp.length ? `<div class="chips lchips"><span class="small muted">Usadas antes:</span>${lp.map(t => `<button class="chip learn" data-lp="${r.key}" title="${esc(t)}">${chipTxt(t)}</button>`).join('')}</div>` : '')(learnPhrases('p:' + r.key, [s.decisions[r.key]?.t ?? cap(r.prop)]))}` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>${r.det && d !== 'ignore' ? `<div class="pdet small muted">${esc(r.det)} <span class="nolab">· só na app, não vai para o técnico</span></div>` : ''}`);
