@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=61';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=62';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -840,31 +840,30 @@ function findings(s, info = S.c.info) {
     const both = `nivelar (descai ${fmt(Math.abs(m.plDeg))}° para o ${low})`; let det = `Subir no ${low} e/ou descer no ${high}${m.plMm != null ? `; diferença entre caninos ${mmS(m.plMm, ap)}` : ''}.`;
     const auto = plSideAuto(m), sel = s.ref?.pl || '', side = sel === 'both' ? '' : sel || auto;
     let prop = both;
-    // Plano oclusal: cada cúspide canina é comparada com o bordo ATUAL dos centrais. O canino que está na relação habitual
-    // (0–1 mm acima do bordo) é a referência; o outro sobe ou desce até ao nível dele. Se os centrais mudarem de comprimento,
-    // os dois caninos acompanham (é uma mudança de todo o sector, não do plano) — isso vai na explicação, não muda o lado.
+    // Plano oclusal = nivelamento entre os dois lados (a inclinação em relação à bipupilar). A correção nunca é maior do que a
+    // diferença entre os dois caninos. Se um dos lados está na relação habitual com os centrais (cúspide 0–1 mm acima do bordo),
+    // fica como referência e o outro lado sobe/desce de canino a molar até ao nível dele; se nenhum (ou se não for possível
+    // saber), os dois lados dividem a diferença: um sobe e o outro desce metade cada.
     if (m.h13 != null && m.h23 != null && !s.ref?.pl) {
-      const tgP = restTarget(S.c.info), re = get('entre', 'rest').m, dE = tgP && re?.restMm != null && over(Math.abs(tgP.v - re.restMm), rule('restTol')) ? tgP.v - re.restMm : 0;
-      const ok = v => v >= CAN_UP[0] - .25 && v <= CAN_UP[1] + .25, H2 = v => `${fmt(Math.abs(v))} mm ${v >= 0 ? 'acima' : 'abaixo'}`;
-      const C = { '13': { q: '1Q', h: m.h13 }, '23': { q: '2Q', h: m.h23 } }, cur = `13 ${H2(m.h13)} e 23 ${H2(m.h23)} do bordo atual dos centrais.`;
-      const follow = dE ? ` Como os centrais ${dE > 0 ? 'alongam' : 'encurtam'} ${fmt(Math.abs(dE))} mm, os caninos acompanham (cúspides ${CAN_UP.join('–')} mm acima do novo bordo).` : '';
-      if (Math.abs(m.h13 - m.h23) > 3) return { measured, prop: '', det: '', check: `Diferença de ${fmt(Math.abs(m.h13 - m.h23))} mm entre as cúspides do 13 e do 23 — valor improvável. Confirme os pontos 13 e 23 na foto ${slotNum(r0src(s))}.`, auto: '', autoLbl: 'pelo canino correto', sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
-      const o13 = ok(m.h13), o23 = ok(m.h23), mv = (t, d) => `${d > 0 ? 'subir' : 'descer'} o ${t} ${mmS(d, ap)}`;
-      let prop = '', det = '', side = '', autoS = '';
+      const diff = m.h23 - m.h13, H2 = v => `${fmt(Math.abs(v))} mm ${v >= 0 ? 'acima' : 'abaixo'}`, cur = `cúspide do 13 ${H2(m.h13)} e do 23 ${H2(m.h23)} do bordo dos centrais`;
+      const ok = v => v >= CAN_UP[0] - .25 && v <= CAN_UP[1] + .25, odd = Math.sign(m.h13) === Math.sign(m.h23) && Math.min(Math.abs(m.h13), Math.abs(m.h23)) > 3;
+      const meas = measured.replace(/; 13 .*$/, '') + `; diferença entre caninos ${mmS(diff, ap)}`;
+      if (Math.abs(diff) > 4) return { measured: meas, prop: '', det: '', check: `Diferença de ${fmt(Math.abs(diff))} mm entre as cúspides do 13 e do 23 — valor improvável. Confirme os pontos 13 e 23 na foto ${slotNum(r0src(s))}.`, auto: '', autoLbl: 'ambos', sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
+      const hint = odd ? { hint: `As duas cúspides estão a mais de 3 mm do bordo dos centrais (${cur}) — confirme os bordos dos centrais na foto ${slotNum(r0src(s))}. Enquanto isso, a app não consegue saber qual dos lados está correto e divide a correção.`, hintGo: r0src(s), hintBtn: 'Ajustar pontos' } : {};
+      if (!over(Math.abs(m.plDeg), rule('plDeg')) || Math.abs(diff) < .25) return { measured: meas, prop: '', det: `Plano nivelado com a bipupilar (${cur}).`, ...hint, sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
+      const hiQ = diff > 0 ? '2Q' : '1Q', loQ = diff > 0 ? '1Q' : '2Q', inB = v => v >= -.5 && v <= 2; // classificação: −0,5 a 2 mm do bordo
+      let o13 = !odd && inB(m.h13), o23 = !odd && inB(m.h23);
+      if (o13 && o23) { const mid = .75, a13 = Math.abs(m.h13 - mid), a23 = Math.abs(m.h23 - mid); if (Math.abs(a13 - a23) < .5) o13 = o23 = false; else if (a13 < a23) o23 = false; else o13 = false; }
+      let prop, det, side, autoS = '';
       if (o13 !== o23) { // um lado está bem: o outro iguala-o
-        const [W, K] = o13 ? ['23', '13'] : ['13', '23'], d = C[K].h - C[W].h; autoS = C[W].q;
-        if (Math.abs(d) >= .25) { prop = `${mv(W, d)} (até ao nível do ${K})`; side = `${W} (${C[W].q})`; }
-        det = `O ${K} está na relação habitual com os centrais e serve de referência: ${cur}${follow}`;
-      } else if (!o13 && !o23) { // os dois fora
-        const tgt = (CAN_UP[0] + CAN_UP[1]) / 2, d13 = tgt - m.h13, d23 = tgt - m.h23;
-        if (Math.abs(d13 - d23) < .5) { prop = `cúspides de 13 e 23 ${CAN_UP.join('–')} mm acima do bordo dos centrais`; side = 'ambos os lados'; det = `Os dois caninos estão fora da relação habitual, no mesmo sentido (o plano não está inclinado): ${cur}${follow}`; }
-        else { prop = `${mv('13', d13)} e ${mv('23', d23).replace(/ o 23/, ' o 23')}`; side = 'ambos os lados'; det = `Os dois caninos estão fora da relação habitual com os centrais (${CAN_UP.join('–')} mm acima do bordo): ${cur}${follow}`; }
-      } else { // os dois dentro: só se a inclinação passar o limite, iguala-se pelo que está mais perto do meio do intervalo
-        det = `Os dois caninos estão na relação habitual com os centrais: ${cur}${follow}`;
-        if (over(Math.abs(m.plDeg), rule('plDeg')) && Math.abs(m.h13 - m.h23) >= .5) { const mid = (CAN_UP[0] + CAN_UP[1]) / 2, [W, K] = Math.abs(m.h13 - mid) > Math.abs(m.h23 - mid) ? ['13', '23'] : ['23', '13'], d = C[K].h - C[W].h; autoS = C[W].q; prop = `${mv(W, d)} (até ao nível do ${K})`; side = `${W} (${C[W].q})`; }
+        const W = o13 ? '2Q' : '1Q', K = o13 ? '1Q' : '2Q'; autoS = W;
+        prop = `${W === hiQ ? 'descer' : 'subir'} o ${W} (de canino a molar) ${mmS(diff, ap)}, até ao nível do ${K}`; side = W;
+        det = `O ${K} está na relação habitual com os centrais e serve de referência (${cur}).`;
+      } else {
+        prop = `descer o ${hiQ} e subir o ${loQ} ${mmS(diff / 2, ap)} cada (de canino a molar)`; side = 'ambos os lados';
+        det = `${odd ? 'Não é possível saber qual dos lados está correto' : inB(m.h13) && inB(m.h23) ? 'Os dois lados estão igualmente próximos da relação habitual com os centrais' : 'Nenhum dos lados está na relação habitual com os centrais'} (${cur}): os dois lados dividem a diferença de ${mmS(diff, ap)}.`;
       }
-      return { measured: measured.replace(/; 13 .*$/, '') + `; 13 ${H2(m.h13)} e 23 ${H2(m.h23)} do bordo dos centrais`, prop, det, auto: autoS, autoLbl: autoS || 'ambos', side,
-        sev: prop ? Math.max(ratio(Math.abs(m.plDeg), rule('plDeg')), 1.01) : Math.min(.99, ratio(Math.abs(m.plDeg), rule('plDeg'))) };
+      return { measured: meas, prop, det, ...hint, auto: autoS, autoLbl: autoS || 'ambos', side, sev: Math.max(ratio(Math.abs(m.plDeg), rule('plDeg')), 1.01) };
     }
     const hasG = m.g13 != null && m.g23 != null;
     if (hasG && m.h13 != null && m.h23 != null) { // dente a dente: posição (margem) e comprimento (cúspide) de cada canino
@@ -2162,7 +2161,7 @@ function refreshProposta() {
       body = mv ? `<div class="ms"><span class="mv">${esc(mv[0])}</span><span class="muted">${esc(r.measured.slice(mv[0].length).replace(/^[\s;,:·]+/, ''))}</span></div>` : `<div class="ms"><span class="muted">Medido:</span> ${esc(r.measured)}</div>`;
       const rs = r.prop && REFSEL[r.key];
       if (rs && (!rs.need || rs.need(r))) { const R = s.ref?.[r.key] || ''; body += `<div class="refsel"><span class="small muted">${rs.lbl}</span><div class="seg" data-reft="${r.key}">${[['', `Automático (${esc(r.autoLbl || 'ambos')})`], ...rs.opts].map(([v, l]) => `<button data-v="${v}" class="${R === v ? 'on' : ''}" aria-pressed="${R === v}">${l}</button>`).join('')}</div>${!R && r.autoWhy ? `<span class="small muted">${esc(r.autoWhy)}</span>` : ''}</div>`; }
-      if (r.hint) body += `<div class="hintbox small"><span>⚠ ${esc(r.hint)}</span><button class="ghost" data-mark="${r.hintGo}">Marcar margens</button></div>`;
+      if (r.hint) body += `<div class="hintbox small"><span>⚠ ${esc(r.hint)}</span><button class="ghost" data-mark="${r.hintGo}">${r.hintBtn || 'Marcar margens'}</button></div>`;
       if (r.prop && r.side && d !== 'ignore') body += `<div class="sidepill">Corrigir: <b>${esc(r.side)}</b></div>`;
       if (r.prop) body += `<div class="seg" data-dec="${r.key}">${[['accept', 'Aceitar'], ['edit', 'Editar'], ['ignore', 'Ignorar']].map(([v, l]) => `<button data-v="${v}" class="${d === v ? 'on' : ''}">${l}</button>`).join('')}</div>` +
         (d === 'edit' ? `<textarea data-dect="${r.key}" rows="2">${esc(s.decisions[r.key]?.t ?? cap(r.prop))}</textarea>${(lp => lp.length ? `<div class="chips lchips"><span class="small muted">Usadas antes:</span>${lp.map(t => `<button class="chip learn" data-lp="${r.key}" title="${esc(t)}">${chipTxt(t)}</button>`).join('')}</div>` : '')(learnPhrases('p:' + r.key, [s.decisions[r.key]?.t ?? cap(r.prop)]))}` : `<div class="pr ${d === 'ignore' ? 'ign' : ''}">${esc(cap(r.prop))}</div>${r.det && d !== 'ignore' ? `<div class="pdet small muted">${esc(r.det)} <span class="nolab">· só na app, não vai para o técnico</span></div>` : ''}`);
