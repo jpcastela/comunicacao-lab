@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=54';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=55';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -496,6 +496,107 @@ function suggestProfile(p, img, force = false) {
   p.sug = true; return true;
 }
 
+
+// ================= sugestão automática dos pontos dentários =================
+// Dentro do contorno interior dos lábios (MediaPipe), separa os dentes (claros e pouco saturados) da gengiva, lábios e
+// escuro da boca; depois procura as linhas escuras verticais entre dentes (contactos), o limite superior (margens) e o
+// inferior (bordos). São sugestões: ficam por confirmar e a app aprende com as correções (como nos outros pontos automáticos).
+const LIP_IN = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95];
+function dentalAuto(p, slot, img, A = analyze(img, p.W, p.H)) {
+  if (!A || !p.icPx) return null;
+  const poly = LIP_IN.map(i => toDisp(A.L(i), p));
+  const x0 = Math.min(...poly.map(q => q.x)), x1 = Math.max(...poly.map(q => q.x)), y0 = Math.min(...poly.map(q => q.y)), y1 = Math.max(...poly.map(q => q.y));
+  const mw = x1 - x0; if (mw < 20) return null;
+  const bx = { x: x0 - mw * .04, y: y0 - mw * .06, w: mw * 1.08, h: (y1 - y0) + mw * .12 };
+  const CW = 360, k = CW / bx.w, CH = Math.max(20, Math.round(bx.h * k));
+  const cv = document.createElement('canvas'); cv.width = CW; cv.height = CH; const x = cv.getContext('2d', { willReadFrequently: true });
+  x.save(); x.scale(k, k); x.translate(-bx.x, -bx.y); drawLeveled(x, img, p, slot); x.restore();
+  const px = x.getImageData(0, 0, CW, CH).data;
+  const mc = document.createElement('canvas'); mc.width = CW; mc.height = CH; const mx = mc.getContext('2d', { willReadFrequently: true });
+  mx.fillStyle = '#fff'; mx.beginPath(); poly.forEach((q, i) => { const X = (q.x - bx.x) * k, Y = (q.y - bx.y) * k; i ? mx.lineTo(X, Y) : mx.moveTo(X, Y); }); mx.closePath(); mx.fill();
+  const inP = mx.getImageData(0, 0, CW, CH).data;
+  const N = CW * CH, Lm = new Float32Array(N), T = new Float32Array(N), inside = new Uint8Array(N);
+  for (let i = 0; i < N; i++) { const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2], M = Math.max(r, g, b), m = Math.min(r, g, b);
+    Lm[i] = .299 * r + .587 * g + .114 * b; T[i] = (Lm[i] / 255) * Math.pow(1 - (M - m) / (M + 1), 1.5); inside[i] = inP[i * 4] > 127; }
+  // limiar de Otsu sobre o índice «branco» dentro da boca
+  const hist = new Array(64).fill(0); let n = 0; for (let i = 0; i < N; i++) if (inside[i]) { hist[Math.min(63, T[i] * 64 | 0)]++; n++; }
+  if (n < 200) return null;
+  let sum = 0; hist.forEach((c, i) => sum += i * c); let sB = 0, wB = 0, best = 0, th = 32;
+  hist.forEach((c, i) => { wB += c; if (!wB || wB === n) return; sB += i * c; const mB = sB / wB, mF = (sum - sB) / (n - wB), v = wB * (n - wB) * (mB - mF) ** 2; if (v > best) { best = v; th = i; } });
+  const thr = (th + .5) / 64, tooth = new Uint8Array(N); for (let i = 0; i < N; i++) tooth[i] = inside[i] && T[i] > thr ? 1 : 0;
+  // componentes ligadas (com uma pequena dilatação horizontal, para os dentes separados por linhas escuras ficarem juntos);
+  // ficam as componentes grandes — pequenos reflexos e restos de saliva saem
+  const dil = new Uint8Array(N); for (let i = 0; i < N; i++) if (tooth[i]) { const X = i % CW; for (let d = -3; d <= 3; d++) if (X + d >= 0 && X + d < CW) dil[i + d] = 1; }
+  const lab = new Int32Array(N), sizes = [0]; let c = 0;
+  for (let i = 0; i < N; i++) if (dil[i] && !lab[i]) { c++; let cnt = 0; const st = [i]; lab[i] = c;
+    while (st.length) { const j = st.pop(); if (tooth[j]) cnt++; const xx = j % CW, yy = j / CW | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = xx + dx, Y = yy + dy; if (X < 0 || Y < 0 || X >= CW || Y >= CH) continue; const q = Y * CW + X; if (dil[q] && !lab[q]) { lab[q] = c; st.push(q); } } }
+    sizes.push(cnt); }
+  const bestN = Math.max(0, ...sizes), keep = sizes.map(v => v >= bestN * .15);
+  const vis = bestN > n * .04; // há dentes visíveis?
+  const M = i => tooth[i] && keep[lab[i]];
+  const ic = p.icPx * k, wC = ic * .27, hC = ic * .33; // largura e altura típicas do IC (≈ 8,6 e 10,5 mm para 32 mm intercantais)
+  const toRaw = (X, Y) => toOrig({ x: bx.x + X / k, y: bx.y + Y / k }, p);
+  const F = p.pts?.F ? (toDisp(p.pts.F, p).x - bx.x) * k : CW / 2;
+  if (!vis) return { vis: false, lipY: null, toRaw, F };
+  const top = new Array(CW).fill(-1), bot = new Array(CW).fill(-1);
+  for (let X = 0; X < CW; X++) for (let Y = 0; Y < CH; Y++) if (M(Y * CW + X)) { if (top[X] < 0) top[X] = Y; bot[X] = Y; }
+  const cols = top.map((t, X) => t >= 0 ? X : -1).filter(X => X >= 0); if (cols.length < 10) return null;
+  const xl = cols[0], xr = cols[cols.length - 1];
+  const topMed = [...cols.filter(X => Math.abs(X - F) < wC * 1.2).map(X => top[X])].sort((a, b) => a - b); const tY = topMed[topMed.length >> 1] ?? top[cols[cols.length >> 1]];
+  // perfil de luminosidade numa faixa dos dentes superiores: os mínimos são os espaços entre dentes
+  const b0 = Math.round(tY + hC * .2), b1 = Math.round(tY + hC * .55), prof = new Float32Array(CW);
+  for (let X = 0; X < CW; X++) { let s2 = 0, m2 = 0; for (let Y = Math.max(0, b0); Y < Math.min(CH, b1); Y++) { s2 += Lm[Y * CW + X]; m2++; } prof[X] = m2 ? s2 / m2 : 0; }
+  const sm = prof.map((_, X) => { let a = 0, m2 = 0; for (let d = -2; d <= 2; d++) { const v = prof[X + d]; if (v) { a += v; m2++; } } return m2 ? a / m2 : 0; });
+  const valleys = []; for (let X = xl + 3; X <= xr - 3; X++) { const v = sm[X]; if (v < sm[X - 1] && v <= sm[X + 1]) { const L2 = Math.max(...sm.slice(Math.max(xl, X - wC * .5 | 0), X)), R2 = Math.max(...sm.slice(X + 1, Math.min(xr, X + wC * .5 | 0) + 1)); const prom = Math.min(L2, R2) - v; if (prom > 6) valleys.push({ X, prom }); } }
+  const near = (x0b, lo, hi) => valleys.filter(v => v.X > lo && v.X < hi).sort((a, b) => b.prom - a.prom)[0]?.X ?? null;
+  const mid = near(0, F - wC * .6, F + wC * .6) ?? F;
+  const T3 = mid, T2 = near(0, T3 - wC * 1.35, T3 - wC * .6) ?? T3 - wC, T4 = near(0, T3 + wC * .6, T3 + wC * 1.35) ?? T3 + wC;
+  const wF = Math.abs(T4 - T2) / 2 > wC * .6 && Math.abs(T4 - T2) / 2 < wC * 1.4 ? Math.abs(T4 - T2) / 2 : wC; // largura real dos centrais, se encontrada
+  const w12 = wF * .72, w13 = wF * .55;
+  const T1 = near(0, T2 - w12 * 1.4, T2 - w12 * .55) ?? T2 - w12, T5 = near(0, T4 + w12 * .55, T4 + w12 * 1.4) ?? T4 + w12;
+  const T0 = near(0, T1 - w13 * 1.5, T1 - w13 * .5) ?? T1 - w13, T6 = near(0, T5 + w13 * .5, T5 + w13 * 1.5) ?? T5 + w13;
+  // bordo incisal de uma coluna: fim da máscara ou primeira faixa escura (espaço entre arcadas) abaixo do meio da coroa
+  const ref = prof[Math.round(clamp(mid - wC * .5, 0, CW - 1))] || 200;
+  const edge = (X, from = .55) => { X = Math.round(clamp(X, 0, CW - 1)); const t0 = top[X] >= 0 ? top[X] : tY; for (let Y = Math.round(t0 + hC * from); Y < Math.min(CH, t0 + hC * 1.6); Y++) { if (!M(Y * CW + X) || Lm[Y * CW + X] < ref * .62) return Y; } return bot[X] >= 0 ? bot[X] : Math.round(t0 + hC); };
+  const upper = X => { X = Math.round(clamp(X, 0, CW - 1)); return top[X] >= 0 ? top[X] : tY; };
+  const c11 = (T2 + T3) / 2, c21 = (T3 + T4) / 2, c13 = (T0 + T1) / 2, c23 = (T5 + T6) / 2;
+  // a margem está à vista? se o lábio superior (contorno interior) está mesmo por cima dos dentes, não
+  const lipAt = X => { const xr2 = bx.x + X / k; let yy = null; for (let i = 0; i < 10; i++) { const a = poly[i], b = poly[i + 1]; if ((a.x - xr2) * (b.x - xr2) <= 0 && a.x !== b.x) yy = (a.y + (b.y - a.y) * (xr2 - a.x) / (b.x - a.x) - bx.y) * k; } return yy; };
+  const gumVis = X => { const l = lipAt(X); return l == null || upper(X) - l > hC * .08; };
+  const yRow = Math.round((b0 + b1) / 2); let dl = xl, dr = xr;
+  for (let X = 0; X < CW; X++) if (M(yRow * CW + X)) { dl = X; break; }
+  for (let X = CW - 1; X >= 0; X--) if (M(yRow * CW + X)) { dr = X; break; }
+  return { vis: true, toRaw, T: [T0, T1, T2, T3, T4, T5, T6], tY, edge, upper, gumVis, c11, c21, c13, c23, mid, dl, dr, yRow };
+}
+// coloca as sugestões nos pontos ainda não confirmados da foto
+function suggestDental(p, slot, img, force = false) {
+  if (!img || !landmarker || !slot.face || !slot.groups) return false;
+  if (p.sugDTried && !force) return false;
+  p.sugDTried = true;
+  let r; try { r = dentalAuto(p, slot, img); } catch (e) { console.error(e); return false; }
+  if (!r) return false;
+  const G = slot.groups, out = {}, hid = {};
+  if (!r.vis) { if (G.includes('rest')) hid.RI = true; }
+  else {
+    const R = r.toRaw;
+    if (G.includes('rest')) out.RI = R(r.c11, r.edge(r.c11, .03)); // em repouso o que se vê do dente começa no lábio
+    if (G.includes('lm')) { out.M1 = R(r.mid, r.upper(r.mid)); out.M2 = R(r.mid, r.edge(r.mid)); }
+    if (G.includes('pl')) { out.P1 = R(r.c13, r.edge(r.c13)); out.P2 = R(r.c23, r.edge(r.c23)); }
+    if (G.includes('cb')) { out.D1 = R(r.dl, r.yRow); out.D2 = R(r.dr, r.yRow); }
+    if (G.includes('smile')) { out.SI = R(r.c11, r.edge(r.c11)); if (r.gumVis(r.c11)) out.SZ = R(r.c11, r.upper(r.c11)); else hid.SZ = true; }
+    if (G.includes('teeth')) {
+      r.T.forEach((X, i) => out['T' + i] = R(X, r.yRow));
+      out.Z1 = R(r.c11, r.upper(r.c11)); out.I1 = R(r.c11, r.edge(r.c11)); out.Z2 = R(r.c21, r.upper(r.c21)); out.I2 = R(r.c21, r.edge(r.c21));
+    }
+  }
+  p.moved ||= {}; p.auto ||= {}; p.sugD = {};
+  for (const [kk, v] of Object.entries(out)) { if (!force && p.moved[kk]) continue; p.pts[kk] = v; p.auto[kk] = { ...v }; p.sugD[kk] = true; if (force) delete p.moved[kk]; if (p.hid) delete p.hid[kk]; }
+  for (const kk of Object.keys(hid)) { if (!force && p.moved[kk]) continue; p.sugD[kk] = true; p.sugHid = { ...p.sugHid, [kk]: true }; }
+  learnApply(p, slot, Object.keys(out));
+  return Object.keys(p.sugD).length > 0;
+}
+const sugPending = (p, slot) => !!p?.sugD && needKeys(slot).some(kk => p.sugD[kk] && !p.moved?.[kk]);
+
 // ================= escala =================
 const ownCal = p => p?.calOn && p.calMm > 0 && p.pts?.S1 ? p.calMm / Math.max(1, dist(p.pts.S1, p.pts.S2)) : null;
 // Calibração por um dente medido na boca (s.calTooth = { t: '11' | '21', dim: 'h' | 'w', mm }), com os pontos já marcados
@@ -649,7 +750,8 @@ function measure(p, slot, s) {
   const xs = [D.C1.x, D.D1.x, D.D2.x, D.C2.x].sort((a, b) => a - b), w = xs[3] - xs[0] || 1;
   m.cbR = (xs[1] - xs[0]) / w * 100; m.cbL = (xs[3] - xs[2]) / w * 100; m.cbT = m.cbR + m.cbL;
   m.cbWmm = k(w); // largura do sorriso (comissura a comissura), para converter % do corredor em mm
-  m.restMm = k(D.RI.y - D.RL.y);                           // >0: bordo abaixo do lábio superior
+  m.riHidden = !!p.hid?.RI;                                 // bordo tapado pelo lábio em repouso: exposição ≤ 0
+  m.restMm = m.riHidden ? (mm ? 0 : null) : k(D.RI.y - D.RL.y); // >0: bordo abaixo do lábio superior
   m.zHidden = !!p.hid?.SZ; m.visMm = k(Math.max(0, D.SI.y - D.SL.y));
   if (m.zHidden) {
     const a = s.photos.afast, ma = a && slot.id !== 'afast' && groupOk(a, 'teeth') ? measure(a, slotOf('afast'), s) : null;
@@ -764,11 +866,12 @@ function findings(s, info = S.c.info) {
       const T = s.photos.entre?.riTooth || '11', O = T === '11' ? '21' : '11', d = tg.v - m.restMm, need = over(Math.abs(d), rule('restTol'));
       const tp = toothPx(s), sa = tp && mmpxOf(tp.p, slotOf('afast'), s), lv = tp && sa && groupOk(tp.p, 'teeth') ? (tp['i' + T] - tp['i' + O]) * sa.mm : null; // >0: T mais comprido que O
       const mv = (t, v) => Math.abs(v) < .25 ? `manter o ${t}` : `${v > 0 ? 'alongar' : 'encurtar'} o ${t} ${mmS(v, ap)}`;
-      let prop = '', det = `Exposição do ${T} em repouso ${ap}${fmt(m.restMm)} mm → alvo ${fmt(tg.v)} mm.`, both = false;
+      const hidI = m.riHidden, least = hidI ? ' (pelo menos)' : '';
+      let prop = '', det = hidI ? `Bordo do ${T} não visível em repouso (tapado pelo lábio): exposição ≤ 0 mm → alvo ${fmt(tg.v)} mm; o valor é o mínimo a alongar.` : `Exposição do ${T} em repouso ${ap}${fmt(m.restMm)} mm → alvo ${fmt(tg.v)} mm.`, both = false;
       if (lv != null && (need || over(Math.abs(lv), rule('symI')))) { const dO = d + lv, a = mv(T, d), b = mv(O, dO), va = a.split(' ')[0];
-        prop = va !== 'manter' && b.startsWith(va + ' ') ? `${a} e ${b.slice(va.length + 1)}` : `${a} e ${b}`; both = true; det += ` O ${O} acompanha, corrigindo também o desnível de ${fmt(Math.abs(lv))} mm entre os bordos (foto 4).`; }
-      else if (need) { prop = `${mv(T, d)}`; det += ` O ${O} acerta-se pelos bordos 11/21 (marque a foto 4 para a app calcular).`; }
-      return { measured: `${T}: ${ap}${fmt(m.restMm)} mm (alvo ${fmt(tg.v)} mm)`, prop, det, side: both ? '11 e 21' : T, restBoth: both, riT: T,
+        prop = (va !== 'manter' && b.startsWith(va + ' ') ? `${a} e ${b.slice(va.length + 1)}` : `${a} e ${b}`) + least; both = true; det += ` O ${O} acompanha, corrigindo também o desnível de ${fmt(Math.abs(lv))} mm entre os bordos (foto 4).`; }
+      else if (need) { prop = `${mv(T, d)}${least}`; det += ` O ${O} acerta-se pelos bordos 11/21 (marque a foto 4 para a app calcular).`; }
+      return { measured: hidI ? `${T}: bordo não visível — ≤ 0 mm (alvo ${fmt(tg.v)} mm)` : `${T}: ${ap}${fmt(m.restMm)} mm (alvo ${fmt(tg.v)} mm)`, prop, det, side: both ? '11 e 21' : T, restBoth: both, riT: T,
         sev: Math.max(ratio(Math.abs(d), rule('restTol')), both ? ratio(Math.abs(lv), rule('symI')) : 0) };
     });
 
@@ -956,13 +1059,13 @@ const AUTO_KEYS = new Set(['E', 'F', 'C1', 'C2', 'RL', 'SL', 'S1', 'S2']);
 function visibleKeys(p, slot) {
   const ks = [];
   if (slot.face) ks.push('E', 'F');
-  for (const g of slot.groups || []) { for (const k of GROUPS[g].auto) ks.push(k); for (const [k] of GROUPS[g].need) if ((p.moved?.[k] || (p.sug && g === 'prof')) && !p.hid?.[k]) ks.push(k); }
+  for (const g of slot.groups || []) { for (const k of GROUPS[g].auto) ks.push(k); for (const [k] of GROUPS[g].need) if ((p.moved?.[k] || (p.sug && g === 'prof') || (p.sugD?.[k] && !p.sugHid?.[k])) && !p.hid?.[k]) ks.push(k); }
   if (p.calOn) ks.push('S1', 'S2');
   return ks;
 }
 function drawOverlay(ctx, p, slot, s, o) {
   const D = dispPts(p, slot), lw = o.lw, W = p.W, H = p.H, G = slot.groups || [];
-  const has = k => AUTO_KEYS.has(k) || p.moved?.[k] || (p.sug && NEED[k]?.g === 'prof');
+  const has = k => AUTO_KEYS.has(k) || p.moved?.[k] || (p.sug && NEED[k]?.g === 'prof') || (p.sugD?.[k] && !p.sugHid?.[k]);
   const show = (g, keys) => G.includes(g) && (o.handles ? keys.every(has) : groupOk(p, g));
   const line = (a, b, col, w = lw, dash) => { ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = w; if (dash) ctx.setLineDash(dash.map(d => d * w)); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore(); };
   const ext = (a, b, k) => [{ x: a.x - (b.x - a.x) * k, y: a.y - (b.y - a.y) * k }, { x: b.x + (b.x - a.x) * k, y: b.y + (b.y - a.y) * k }];
@@ -1585,7 +1688,9 @@ function renderMarcar() {
   if (!ED.slot) { $('#side').innerHTML = ''; return; }
   const p = s.photos[ED.slot], sl0 = slotOf(ED.slot);
   if (sl0.profile && !groupOk(p, 'prof') && suggestProfile(p, imgOf(s, ED.slot))) save();
+  if (sl0.face && sl0.groups && !needKeys(sl0).every(kk => p.moved?.[kk]) && suggestDental(p, sl0, imgOf(s, ED.slot))) save();
   if (sl0.profile && p.sug && !groupOk(p, 'prof')) ED.active = null;
+  else if (sugPending(p, sl0)) ED.active = null;
   else if (!ED.active || p.moved?.[ED.active]) ED.active = nextUnplaced(p, sl0, null);
   setupCanvas(); renderGuide(); renderSide();
 }
@@ -1670,7 +1775,7 @@ function undo() {
 }
 function placeActive(d) {
   const { p, slot } = curP(), k = ED.active; if (!k) return;
-  pushUndo(k); setDisp(k, d); p.moved ||= {}; p.moved[k] = true; if (p.hid) delete p.hid[k];
+  pushUndo(k); setDisp(k, d); p.moved ||= {}; p.moved[k] = true; if (p.hid) delete p.hid[k]; if (p.sugHid) delete p.sugHid[k];
   ED.active = nextUnplaced(p, slot, k); navigator.vibrate?.(8);
   commit();
 }
@@ -1738,11 +1843,18 @@ function renderGuide() {
       <div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button><button class="primary" data-ed="profOk">Confirmar pontos</button></div>`;
     return;
   }
+  if (!ED.active && sugPending(p, slot)) {
+    const ks2 = needKeys(slot).filter(kk => p.sugD[kk] && !p.moved?.[kk]), hidTxt = ks2.filter(kk => p.sugHid?.[kk]).map(kk => kk === 'RI' ? 'bordo incisal não visível' : 'zénite coberto pelo lábio');
+    g.innerHTML = `<div class="gt"><div class="gc"><span class="dot" style="background:#ff4f12">✦</span>Pontos sugeridos pela app</div>
+      <b>Verifique os ${ks2.length} pontos sugeridos e confirme</b><div class="small muted">Arraste os que não estiverem certos (ficam logo confirmados) ou toque num ponto da lista para o colocar de novo.${hidTxt.length ? ` A app sugere: ${hidTxt.join(' e ')}.` : ''} As suas correções ensinam a app a sugerir melhor.</div></div>
+      <div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button><button data-ed="sugRedo">Sugerir de novo</button><button class="primary" data-ed="sugOk">Confirmar pontos</button></div>`;
+    return;
+  }
   if (ED.active) {
     const n = NEED[ED.active], G = GROUPS[n.g];
     g.innerHTML = `<div class="gn">${String(ks.indexOf(ED.active) + 1).padStart(2, '0')}<small>/${String(ks.length).padStart(2, '0')}</small></div>${diagram(ED.active)}<div class="gt"><div class="gc"><span class="dot" style="background:${G.col}">${G.letter}</span>${G.t} · ponto ${ks.indexOf(ED.active) + 1} de ${ks.length}</div>
       <b>${esc(n.name)}</b><div class="small muted">${esc(n.ins)} ${coarse ? 'Deslize o dedo para afinar com a lupa e solte para colocar.' :'Clique para colocar; arraste um ponto para o ajustar; roda do rato para zoom.'}</div></div>
-      ${ED.active === 'RI' ? riSel(p) : ''}<div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button>${ED.active === 'SZ' ? '<button data-ed="hideZ">Zénite não visível</button>' : '<button data-ed="skip">Saltar ›</button>'}</div>`;
+      ${ED.active === 'RI' ? riSel(p) : ''}<div class="gb"><button data-ed="undo" ${st?.length ? '' : 'disabled'}>↶ Anular</button>${ED.active === 'SZ' ? '<button data-ed="hideZ">Zénite não visível</button>' : ED.active === 'RI' ? '<button data-ed="hideI">Bordo não visível</button>' : '<button data-ed="skip">Saltar ›</button>'}</div>`;
   } else {
     const nx = markSlots().find(o => o.id !== ED.slot && s.photos[o.id] && needKeys(o).some(k => !s.photos[o.id].moved?.[k]));
     g.innerHTML = `<div class="gt"><b>✓ Todos os pontos desta foto estão marcados</b><div class="small muted">Pode ajustar qualquer ponto arrastando-o${coarse ? '' : ' (Ctrl+Z anula)'}. Para voltar a colocar um ponto, escolha-o na lista.</div></div>
@@ -1754,7 +1866,7 @@ function renderSide() {
   const { s, p, slot } = curP(), sc = mmpxOf(p, slot, s), rows = findings(s).filter(r => r.src === ED.slot && !r.todo);
   const groupsHtml = slot.groups.map(g => { const G = GROUPS[g];
     return `<div class="gh"><span class="dot" style="background:${G.col}">${G.letter}</span>${G.t}</div><div class="plst">${G.need.map(([k, lbl]) =>
-      `<button class="pbtn ${p.moved?.[k] ? 'done' : ''} ${ED.active === k ? 'act' : ''}" data-key="${k}">${p.hid?.[k] ? '⌀' : p.moved?.[k] ? '✓' : '○'} ${esc(lbl)}${p.hid?.[k] ? ' (coberto)' : ''}</button>`).join('')}</div>`; }).join('');
+      `<button class="pbtn ${p.moved?.[k] ? 'done' : ''} ${ED.active === k ? 'act' : ''}" data-key="${k}">${p.hid?.[k] ? '⌀' : p.moved?.[k] ? '✓' : p.sugD?.[k] ? '✦' : '○'} ${esc(k === 'RI' ? `bordo ${p.riTooth || '11'}` : lbl)}${p.hid?.[k] ? (k === 'RI' ? ' (não visível)' : ' (coberto)') : p.sugD?.[k] && !p.moved?.[k] ? (p.sugHid?.[k] ? ' (sugerido: não visível)' : ' (sugerido)') : ''}</button>`).join('')}</div>`; }).join('');
   const ks = needKeys(slot), done = ks.filter(k => p.moved?.[k]).length;
   el.innerHTML = `<div class="card"><h2>Pontos <small>${done}/${ks.length} · toque num ponto para o (re)colocar</small></h2>${groupsHtml}${slot.groups.includes('rest') ? riSel(p) : ''}</div>
 
@@ -1762,7 +1874,7 @@ function renderSide() {
       return `<tr><td style="width:26px"><span class="st ${st}" title="${ST_LBL[st]}">${ICON[st]}</span></td><td><b>${esc(r.crit)}</b><br><span class="muted">${esc(r.measured)}</span>${r.prop ? `<br><span style="color:var(--accent-t)">${esc(cap(r.prop))}</span>` : ''}</td></tr>`; }).join('')}</table>`
       : '<p class="small muted" style="margin:0">Aparecem quando os pontos de um grupo estiverem todos colocados.</p>'}</div>
     <div class="card"><h2>Ajustes</h2>
-      ${slot.profile ? '<button data-ed="profAuto" style="margin:0 0 12px">Sugerir pontos automaticamente</button>' : ''}
+      ${slot.profile ? '<button data-ed="profAuto" style="margin:0 0 12px">Sugerir pontos automaticamente</button>' : slot.face && slot.groups ? '<button data-ed="sugRedo" style="margin:0 0 12px">Sugerir pontos automaticamente</button>' : ''}
       ${slot.face ? `<label class="fld"><span>Nivelamento pela bipupilar: ${fmt((p.rot || 0) * 180 / Math.PI)}°${p.det === 'ok' ? ' (automático)' : ''}</span><input type="range" min="-15" max="15" step="0.1" value="${((p.rot || 0) * 180 / Math.PI).toFixed(1)}" data-rot></label>
         <button data-ed="redetect" style="margin:6px 0 12px">Repor deteção automática</button>` : ''}
       <div class="small"><b>Escala:</b> ${sc ? esc(cap(sc.how)) + (sc.cal ? '' : ' — valores em mm aproximados') : 'sem escala nesta foto'}</div>
@@ -1789,6 +1901,21 @@ function editorAction(a) {
   else if (a === 'profAuto') {
     if (suggestProfile(p, imgOf(sess(), ED.slot), true)) { ED.active = null; commit(); toast('Pontos sugeridos de novo pelo contorno — verifique e confirme'); }
     else toast('Não foi possível ler o contorno do perfil nesta foto — marque os pontos à mão', 'bad');
+  }
+  else if (a === 'sugOk') {
+    p.moved ||= {}; const ks2 = needKeys(slot).filter(kk => p.sugD?.[kk] && !p.moved[kk]);
+    for (const kk of ks2) { p.moved[kk] = true; if (p.sugHid?.[kk]) { p.hid = { ...p.hid, [kk]: true }; if (kk === 'SZ' && p.pts.SL) p.pts.SZ = { ...p.pts.SL }; if (kk === 'RI' && p.pts.RL) p.pts.RI = { ...p.pts.RL }; } }
+    ED.active = null; commit(); toast('Pontos confirmados', 'ok');
+  }
+  else if (a === 'sugRedo') {
+    if (suggestDental(p, slot, imgOf(sess(), ED.slot), true)) { ED.active = null; commit(); toast('Pontos sugeridos de novo — verifique e confirme'); }
+    else toast('Não foi possível sugerir os pontos nesta foto — marque-os à mão', 'bad');
+  }
+  else if (a === 'hideI') {
+    pushUndo('RI'); p.hid = { ...p.hid, RI: true }; p.moved ||= {}; p.moved.RI = true;
+    if (p.pts.RL) p.pts.RI = { ...p.pts.RL };
+    ED.active = nextUnplaced(p, slot, 'RI'); commit();
+    toast('Bordo incisal marcado como não visível em repouso (tapado pelo lábio)');
   }
   else if (a === 'hideZ') {
     pushUndo('SZ'); p.hid = { ...p.hid, SZ: true }; p.moved ||= {}; p.moved.SZ = true;
@@ -2496,4 +2623,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, cmpCanvas, iniSess, addIni, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, dentalAuto, LIP_IN, cmpCanvas, iniSess, addIni, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
