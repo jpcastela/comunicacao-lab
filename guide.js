@@ -139,7 +139,7 @@ export const GUIDE_CRIT = {
     why: 'Um plano inclinado dá um sorriso «torto», mesmo com dentes bonitos.',
     normal: 'Até ≈ 2° costuma passar despercebido; a partir de ≈ 3° já é notado por leigos (Silva et al. 2013).',
     how: 'Marca as cúspides do 13 e do 23. A app mede o ângulo com a bipupilar e a altura de cada canino em relação ao nível incisal dos centrais, para indicar qual o lado a corrigir.',
-    fix: 'Subir ou descer o canino do lado que está fora da relação habitual com os centrais; se ambos estão aceitáveis, dividir a correção pelos dois lados.',
+    fix: 'O desenho parte dos centrais: com o bordo definido pelo repouso e a margem pelo sorriso máximo, as cúspides dos caninos ficam 0–1 mm acima do bordo dos centrais e as margens dos caninos ao nível das dos centrais; os laterais ficam 0,5–1,5 mm mais curtos e com a margem 0,5–1 mm mais coronal. Assim o plano fica paralelo à bipupilar sem comparar um canino com o outro.',
     q: { q: 'A bipupilar está horizontal e o 23 está 2 mm mais baixo que o 13. Que lado se corrige primeiro?', o: ['Depende de qual canino está fora da relação habitual com os incisivos centrais', 'Sempre o lado esquerdo', 'Sempre os dois por igual'], a: 0, why: 'Corrige-se o lado que está «errado» em relação ao nível incisal; se nenhum se destaca, divide-se.' } },
   cb: { t: 'Corredor bucal', art: 'D1', src: ['sorA'],
     what: 'O espaço escuro entre a face vestibular dos últimos dentes visíveis e a comissura labial, ao sorrir.',

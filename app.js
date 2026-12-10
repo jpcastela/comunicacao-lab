@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=59';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=60';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -24,7 +24,7 @@ const SLOTS = [
   { id: 'rep', t: 'Face — boca fechada', d: 'DVO pelos terços da face', face: true, exp: 'fechada' },
   { id: 'entre', t: 'Face — repouso / boca semiaberta', d: 'posição do bordo incisal do IC', face: true, exp: 'semi', groups: ['rest'] },
   { id: 'sorA', t: 'Face — sorriso máximo', d: 'margem cervical do IC e corredores bucais', face: true, exp: 'sorriso', lines: true, groups: ['lm', 'pl', 'cb', 'smile'] },
-  { id: 'afast', t: 'Face — com afastadores, dentes em oclusão', d: 'linha média, plano oclusal e proporções dentárias', face: true, exp: 'afast', lines: true, groups: ['lm', 'pl', 'teeth', 'can'] },
+  { id: 'afast', t: 'Face — com afastadores, dentes em oclusão', d: 'linha média, plano oclusal e proporções dentárias', face: true, exp: 'afast', lines: true, groups: ['lm', 'pl', 'teeth'] },
   { id: 'cuRep', t: 'Close-up — repouso', alignTo: ['entre', 'rep'] },
   { id: 'cuSor', t: 'Close-up — sorriso', alignTo: ['sorA', 'afast'] },
   { id: 'ioF', t: 'Intraoral — frontal', alignTo: ['afast', 'sorA'] },
@@ -99,7 +99,7 @@ const DEFAULT_PHRASES = ['Peço vídeo validação sff', 'Utilizar valores de in
 const RULES = {
   lmMm: [1.5, 'Linha média: desvio (mm)'], lmDeg: [0, 'Linha média: inclinação (°)'], plDeg: [1, 'Plano oclusal: inclinação (°)'],
   cbMax: [25, 'Corredor bucal total máximo (%)'], cbMin: [0, 'Corredor bucal total mínimo (%) — preferência clínica'],
-  restTol: [1, 'Exposição em repouso: tolerância ao alvo (mm)'], ging: [0, 'Exposição gengival no sorriso (mm)'],
+  restTol: [1, 'Exposição em repouso: tolerância ao alvo (mm)'], ging: [.5, 'Exposição gengival no sorriso (mm)'],
   whMin: [75, 'IC largura/altura mínima (%)'], whMax: [85, 'IC largura/altura máxima (%)'],
   lcMin: [60, 'Lateral/central mínimo (%)'], lcMax: [75, 'Lateral/central máximo (%)'],
   symW: [0, 'Assimetria de largura 11/21 (mm)'], symZ: [0, 'Desnível de margens 11/21 (mm) — critério clínico'], symI: [0, 'Desnível de bordos 11/21 (mm) — critério clínico'],
@@ -840,6 +840,18 @@ function findings(s, info = S.c.info) {
     const both = `nivelar (descai ${fmt(Math.abs(m.plDeg))}° para o ${low})`; let det = `Subir no ${low} e/ou descer no ${high}${m.plMm != null ? `; diferença entre caninos ${mmS(m.plMm, ap)}` : ''}.`;
     const auto = plSideAuto(m), sel = s.ref?.pl || '', side = sel === 'both' ? '' : sel || auto;
     let prop = both;
+    // desenho a partir dos centrais: cúspides dos caninos 0–1 mm acima do bordo final dos centrais (depois da correção em repouso)
+    const tgP = restTarget(S.c.info), re = get('entre', 'rest').m, dE = tgP && re?.restMm != null && over(Math.abs(tgP.v - re.restMm), rule('restTol')) ? tgP.v - re.restMm : 0;
+    if (m.h13 != null && m.h23 != null && !s.ref?.pl) {
+      const f13 = m.h13 + dE, f23 = m.h23 + dE, out = v => v < CAN_UP[0] - .25 || v > CAN_UP[1] + .25, H2 = v => `${fmt(Math.abs(v))} mm ${v >= 0 ? 'acima' : 'abaixo'}`;
+      const cur = `Em relação ao bordo final dos centrais: 13 ${H2(f13)}, 23 ${H2(f23)}${dE ? ` (os centrais ${dE > 0 ? 'alongam' : 'encurtam'} ${fmt(Math.abs(dE))} mm)` : ''}.`;
+      if (Math.abs(f13 - f23) > 3) return { measured, prop: '', det: '', check: `Diferença de ${fmt(Math.abs(f13 - f23))} mm entre as cúspides do 13 e do 23 — valor improvável. Confirme os pontos 13 e 23 na foto ${slotNum(r0src(s))}.`, auto, autoLbl: auto || 'ambos', sev: ratio(Math.abs(m.plDeg), rule('plDeg')) };
+      const bad = [['13', f13], ['23', f23]].filter(([, v]) => out(v)).map(([t]) => t);
+      return { measured, auto, autoLbl: 'desenho', side: bad.length ? bad.join(' e ') : '',
+        prop: bad.length ? `cúspide ${bad.length > 1 ? 'de 13 e 23' : 'do ' + bad[0]} ${CAN_UP.join('–')} mm acima do bordo dos centrais` : '',
+        det: `${cur} Alvo (arco do sorriso): cúspides dos caninos ${CAN_UP.join('–')} mm acima do bordo dos centrais, com a margem ao nível da dos centrais. A posição do dente resulta das duas.`,
+        sev: bad.length ? Math.max(ratio(Math.abs(m.plDeg), rule('plDeg')), 1.01) : 0 };
+    }
     const hasG = m.g13 != null && m.g23 != null;
     if (hasG && m.h13 != null && m.h23 != null) { // dente a dente: posição (margem) e comprimento (cúspide) de cada canino
       const C13 = { g: m.g13, h: m.h13 }, C23 = { g: m.g23, h: m.h23 }, why = `13: margem ${H(m.g13)}, cúspide ${H(m.h13)}; 23: margem ${H(m.g23)}, cúspide ${H(m.h23)} (em relação ao nível incisal dos IC).`;
@@ -896,7 +908,8 @@ function findings(s, info = S.c.info) {
       if (lv != null && (need || over(Math.abs(lv), rule('symI')))) { const dO = d + lv, a = mv(T, d), b = mv(O, dO), va = a.split(' ')[0];
         prop = (va !== 'manter' && b.startsWith(va + ' ') ? `${a} e ${b.slice(va.length + 1)}` : `${a} e ${b}`) + least; both = true; det += ` O ${O} acompanha, corrigindo também o desnível de ${fmt(Math.abs(lv))} mm entre os bordos (foto 4).`; }
       else if (need) { prop = `${mv(T, d)}${least}`; det += ` O ${O} acerta-se pelos bordos 11/21 (marque a foto 4 para a app calcular).`; }
-      return { measured: hidI ? `${T}: bordo não visível — ≤ 0 mm (alvo ${fmt(tg.v)} mm)` : `${T}: ${ap}${fmt(m.restMm)} mm (alvo ${fmt(tg.v)} mm)`, prop, det, side: both ? '11 e 21' : T, restBoth: both, riT: T,
+      const dEdge = need ? d : 0;
+      return { dEdge, measured: hidI ? `${T}: bordo não visível — ≤ 0 mm (alvo ${fmt(tg.v)} mm)` : `${T}: ${ap}${fmt(m.restMm)} mm (alvo ${fmt(tg.v)} mm)`, prop, det, side: both ? '11 e 21' : T, restBoth: both, riT: T,
         sev: Math.max(ratio(Math.abs(d), rule('restTol')), both ? ratio(Math.abs(lv), rule('symI')) : 0) };
     });
 
@@ -908,7 +921,7 @@ function findings(s, info = S.c.info) {
       }
       const g = m.gingMm, cls = g > 0 || (g == null && m.expoPct >= 100) ? 'sorriso alto' : m.expoPct >= 75 ? 'sorriso médio' : 'sorriso baixo';
       return { measured: (g > 0 ? `gengiva ${mmS(g, ap)}` : `${fmt(m.expoPct ?? 0, 0)}% da coroa do IC`) + ` — ${cls}`,
-        prop: g != null && over(g, rule('ging')) ? `rever margens e transição de 13 a 23 (${mmS(g, ap)} de gengiva no sorriso)` : '', det: `Limite: ${fmt(rule('ging'), 0)} mm de gengiva visível no sorriso máximo.`, side: 'ambos os lados (13 a 23)',
+        prop: g != null && over(g, rule('ging')) ? `margem de 11 e 21 ${mmS(g - rule('ging'), ap)} para apical` : '', det: `${mmS(g, ap)} de gengiva visível no sorriso máximo; alvo: lábio ao nível da margem dos centrais, com até ${fmt(rule('ging'))} mm de gengiva. Os laterais e caninos acompanham (ver «Laterais e caninos»).`, side: '11 e 21',
         sev: g == null ? 0 : ratio(g, rule('ging')) };
     });
 
@@ -1016,6 +1029,14 @@ function findings(s, info = S.c.info) {
     if (over(Math.abs(d), rule('terTol'))) { dvo.prop = d < 0 ? 'avaliar aumento' : 'avaliar redução'; dvo.det = `Terço inferior = ${fmt(r * 100, 0)}% do médio — confirmar clinicamente.`; }
   }
   rows.push(dvo);
+  // Laterais e caninos: posições padrão em relação aos centrais (não são medidas; vão como desenho para o técnico)
+  if (Object.keys(s.photos).some(id => !isExtra(id))) {
+    const f = v => String(v).replace('.', ',');
+    const ref = 'Relações habituais no desenho do sorriso (p. ex. Chiche & Pinault 1994; Ahmad 1998; Rufenacht 1990): bordo dos laterais 0,5–1,5 mm mais curto que o dos centrais; margem dos laterais 0,5–1 mm mais coronal que a dos centrais e caninos; margem dos caninos ao nível da dos centrais; cúspide dos caninos ao nível ou ligeiramente acima do bordo dos centrais (arco do sorriso paralelo ao lábio inferior).';
+    const base = { src: 'afast', sev: 0, measured: 'posição padrão em relação aos centrais', ref, refShort: 'padrão da literatura', det: 'Desenho a partir dos centrais (bordo pelo repouso, margem pelo sorriso máximo); não é medido na foto. A cúspide dos caninos está em «Plano oclusal».' };
+    rows.push({ ...base, key: 'latB', crit: 'Bordo dos laterais (desenho)', field: 'bordo', prop: `12 e 22: ${f(LAT_EDGE[0])}–${f(LAT_EDGE[1])} mm mais curtos que os centrais` });
+    rows.push({ ...base, key: 'latZ', crit: 'Margens de laterais e caninos (desenho)', field: 'margem', prop: `12 e 22: ${f(LAT_MARG[0])}–${f(LAT_MARG[1])} mm mais coronal que os centrais; 13 e 23: ao nível dos centrais` });
+  }
   return rows;
 }
 
@@ -1068,6 +1089,9 @@ function toothFix(t, W, R, ap) {
   if (Math.abs(dh) >= .25) parts.push(`${dh > 0 ? 'encurtar' : 'alongar'} o ${t} ${mmS(dh, ap)}`);
   return { txt: parts.join(' e '), u: 0, rem: dh };
 }
+// Relações padrão a partir dos centrais (valores habituais da literatura): laterais com bordo 0,5–1,5 mm mais curto e margem
+// 0,5–1 mm mais coronal; caninos com margem ao nível dos centrais e cúspide 0–1 mm acima do bordo dos centrais (arco do sorriso).
+const CAN_UP = [0, 1], LAT_EDGE = [.5, 1.5], LAT_MARG = [.5, 1];
 const r0src = s => ['afast', 'sorA'].find(id => s.photos[id] && groupOk(s.photos[id], 'pl')) || 'sorA';
 const decision = (s, r) => s.decisions[r.key]?.s || 'accept';
 function decidedText(s, r) {
@@ -2673,6 +2697,7 @@ function route() {
   const st = await DB.get('settings', 'main').catch(() => null);
   if (st) S.settings = { ...S.settings, ...st, exp: { ...S.settings.exp, ...(st.exp || {}) } };
   // 03/12/2026: o máximo do corredor bucal passou de 15% para 25%; um 15% guardado era o valor antigo por defeito
+  if (!S.settings.g05) { if (parseNum(S.settings.rules?.ging) === 0) delete S.settings.rules.ging; S.settings.g05 = true; saveSettings(); }
   if (!S.settings.cb25) { if (parseNum(S.settings.rules?.cbMax) === 15) delete S.settings.rules.cbMax; S.settings.cb25 = true; saveSettings(); }
   try { if (!window.LAB_CFG?.artifact && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch { /* sem cache offline */ }
   try { navigator.storage?.persist?.().catch(() => {}); } catch { /* armazenamento não persistente */ }
