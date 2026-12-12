@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=73';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=74';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -612,7 +612,7 @@ const sugPending = (p, slot) => !!p?.sugD && needKeys(slot).some(kk => p.sugD[kk
 // A partir da proposta validada desenha a arcada superior (16 a 26) sobre a foto do sorriso máximo, cortada pelo contorno
 // interior dos lábios: centrais pelo bordo (repouso) e margem (sorriso), laterais e caninos pelas relações padrão, larguras
 // aparentes por proporção constante (RED), últimos dentes até ao corredor bucal pretendido. É uma simulação para comunicar.
-const DSD_DEF = { on: false, len: 0, wid: 0, ratio: null, arch: 0, fill: false, real: true, fam: '', lum: 0, warm: 0, t: {} };
+const DSD_DEF = { on: false, len: 0, wid: 0, ratio: null, arch: 0, fill: false, real: true, fam: '', arc: '', lum: 0, warm: 0, t: {} };
 const dsdOf = s => { s.dsd ||= { ...DSD_DEF }; return s.dsd; };
 const DSD_T = [['11', '21', 'c'], ['12', '22', 'l'], ['13', '23', 'k'], ['14', '24', 'p'], ['15', '25', 'p'], ['16', '26', 'm']];
 function dsdLips(s) { // contorno interior dos lábios (guardado na foto; calculado quando é preciso)
@@ -817,6 +817,42 @@ function dsdErase(ctx, M) {
   }
   ctx.putImageData(im, x0, y0);
 }
+// Realista com arcada real: uma fotografia de uma arcada superior completa (dentes, gengiva e papilas) é deformada como
+// um todo para as posições planeadas — em largura, dente a dente (entre pontos de contacto); em altura, coluna a coluna
+// (margem e bordo interpolados entre os dentes). Os dentes não são desenhados nem sombreados: são a fotografia.
+let ARC_C = null;
+function dsdArc(M, a, img, s, d) {
+  const L = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11].map(i => M.teeth[i]); if (L.some(T => !T)) return null; // 16 … 26, da esquerda para a direita
+  const lo = T => Math.min(T.x0, T.x1), hi = T => Math.max(T.x0, T.x1), bt = [lo(L[0])];
+  for (let j = 1; j < 12; j++) bt.push((hi(L[j - 1]) + lo(L[j])) / 2); bt.push(hi(L[11]));
+  for (let j = 1; j < 13; j++) if (bt[j] < bt[j - 1] + 1) bt[j] = bt[j - 1] + 1;
+  const sb = a.teeth.map(t => t[0]).concat(a.teeth[11][1]), mids = b => b.slice(0, 12).map((v, j) => (v + b[j + 1]) / 2), tc = mids(bt), scn = mids(sb);
+  const lin = (xs, ys, x) => { if (x <= xs[0]) return ys[0]; for (let j = 1; j < xs.length; j++) if (x <= xs[j]) { const t = (x - xs[j - 1]) / (xs[j] - xs[j - 1]); return ys[j - 1] + (ys[j] - ys[j - 1]) * t; } return ys.at(-1); };
+  const tM = L.map(T => T.yM), tE = L.map(T => T.yE), sM = a.teeth.map(t => t[2]), sE = a.teeth.map(t => t[3]), col = dsdCol(s, d);
+  const key = JSON.stringify([a.id, bt.map(Math.round), tM.map(Math.round), tE.map(Math.round), col, s.cor || '']); if (ARC_C?.key === key) return ARC_C;
+  const k0 = (bt[1] - bt[0]) / (sb[1] - sb[0]), k1 = (bt[12] - bt[11]) / (sb[12] - sb[11]);
+  const X0 = Math.floor(bt[0] - sb[0] * k0), X1 = Math.ceil(bt[12] + (a.w - sb[12]) * k1), cols = []; let Y0 = Infinity, Y1 = -Infinity;
+  for (let X = X0; X < X1; X++) {
+    const xc = X + .5; let xs, sw;
+    if (xc < bt[0]) { xs = sb[0] + (xc - bt[0]) / k0; sw = 1 / k0; } else if (xc >= bt[12]) { xs = sb[12] + (xc - bt[12]) / k1; sw = 1 / k1; }
+    else { let j = 0; while (j < 11 && xc >= bt[j + 1]) j++; sw = (sb[j + 1] - sb[j]) / (bt[j + 1] - bt[j]); xs = sb[j] + (xc - bt[j]) * sw; }
+    const yMt = lin(tc, tM, xc), yMs = lin(scn, sM, xs), kv = (lin(tc, tE, xc) - yMt) / (lin(scn, sE, xs) - yMs), top = yMt - yMs * kv;
+    cols.push([xs, sw, top, a.h * kv, yMt]); Y0 = Math.min(Y0, top); Y1 = Math.max(Y1, top + a.h * kv);
+  }
+  Y0 = Math.floor(Y0); const W = X1 - X0, H = Math.ceil(Y1 - Y0); if (!(W > 4 && H > 4 && W < 8000 && H < 8000)) return null;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+  cols.forEach(([xs, sw, top, h], i) => x.drawImage(img, clamp(xs - sw / 2, 0, a.w - sw), 0, sw, a.h, i, top - Y0, 1, h));
+  x.globalCompositeOperation = 'source-atop';
+  // cor, brilho e tom só nos dentes (abaixo da linha das margens); a gengiva fica como na fotografia
+  x.save(); x.beginPath(); x.moveTo(0, H); cols.forEach((q, i) => x.lineTo(i, q[4] - Y0)); x.lineTo(W, H); x.closePath(); x.clip();
+  if (s.cor) { x.globalAlpha = .12; x.fillStyle = shadeHex(s); x.fillRect(0, 0, W, H); }
+  if (d.lum) { x.globalAlpha = Math.abs(d.lum) * (d.lum > 0 ? .45 : .35); x.fillStyle = d.lum > 0 ? '#ffffff' : '#3a2a22'; x.fillRect(0, 0, W, H); }
+  if (d.warm) { x.globalAlpha = Math.abs(d.warm) * .25; x.fillStyle = d.warm > 0 ? '#e6bd85' : '#d9e6f7'; x.fillRect(0, 0, W, H); }
+  x.restore(); x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 1;
+  // corredor bucal: escurece progressivamente para os cantos da boca (a luz não chega lá atrás)
+  for (const [xa, xb] of [[M.midX - X0, 0], [M.midX - X0, W]]) { const g = x.createLinearGradient(xa, 0, xb, 0); g.addColorStop(0, 'rgba(30,10,12,0)'); g.addColorStop(.5, 'rgba(30,10,12,0)'); g.addColorStop(.8, 'rgba(30,10,12,.22)'); g.addColorStop(1, 'rgba(30,10,12,.6)'); x.fillStyle = g; x.fillRect(Math.min(xa, xb), 0, Math.abs(xb - xa), H); }
+  return ARC_C = { key, c, x: X0, y: Y0 };
+}
 function drawDsd(ctx, s, lw, sel = null) {
   const M = dsdModel(s); if (!M) return false; const d = dsdOf(s), FAM = d.fam && tlib()?.[d.fam] ? d.fam : Object.keys(tlib() || {})[0];
   const lipPath = () => { ctx.beginPath(); M.lips.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.closePath(); };
@@ -826,7 +862,9 @@ function drawDsd(ctx, s, lw, sel = null) {
   if (d.real && hasLips) {
     const base = shadeHex(s), fam = FAM;
     // fundo entre dentes: sombra interproximal (cor do dente escurecida), para não aparecerem buracos pretos entre coroas
-    for (const T of M.teeth) { if (libEnt(fam, T.type, T.t[1] === '5' ? 4 : 3)?.real) continue; /* coroas completas sobrepostas: não precisam de fundo */ const a = Math.min(T.x0, T.x1), b = Math.max(T.x0, T.x1), w = b - a; const g = ctx.createLinearGradient(0, T.yM, 0, T.yE); g.addColorStop(0, mixHex(base, .6, [120, 60, 55])); g.addColorStop(1, mixHex(base, .72, [40, 25, 25])); ctx.fillStyle = g; ctx.fillRect(a - w * .06, T.yM + (T.yE - T.yM) * .2, w * 1.12, (T.yE - T.yM) * .5); }
+    if (!(arcOf(d) && tlibImg(arcOf(d).url))) for (const T of M.teeth) { if (libEnt(fam, T.type, T.t[1] === '5' ? 4 : 3)?.real) continue; /* coroas completas sobrepostas: não precisam de fundo */ const a = Math.min(T.x0, T.x1), b = Math.max(T.x0, T.x1), w = b - a; const g = ctx.createLinearGradient(0, T.yM, 0, T.yE); g.addColorStop(0, mixHex(base, .6, [120, 60, 55])); g.addColorStop(1, mixHex(base, .72, [40, 25, 25])); ctx.fillStyle = g; ctx.fillRect(a - w * .06, T.yM + (T.yE - T.yM) * .2, w * 1.12, (T.yE - T.yM) * .5); }
+    const arc = arcOf(d), aimg = arc && tlibImg(arc.url), AR = aimg && dsdArc(M, arc, aimg, s, d);
+    if (AR) ctx.drawImage(AR.c, AR.x, AR.y); else {
     // de trás para a frente (molar → central): o dente da frente tapa a parte mesial do de trás e faz-lhe sombra
     const col = dsdCol(s, d);
     const nextReal = (T, i) => i < 5 && !!libEnt(fam, DSD_T[i + 1][2], i + 1)?.real;
@@ -836,6 +874,7 @@ function drawDsd(ctx, s, lw, sel = null) {
       ctx.save(); ctx.translate(T.x0, 0); ctx.scale(sg, 1);
       if (!nextReal(T, i)) { const sh = ctx.createLinearGradient(w * .9, 0, w * 1.3, 0); sh.addColorStop(0, 'rgba(20,8,8,.38)'); sh.addColorStop(1, 'rgba(20,8,8,0)'); ctx.fillStyle = sh; ctx.fillRect(w * .9, T.yM + h * .12, w * .4, h * .8); } // (as coroas reais já trazem a sombra do dente da frente)
       ctx.drawImage(tx.c, -ovM - tx.pl * kx, T.yM - tx.p * ky, tx.c.width * kx, tx.c.height * ky); ctx.restore();
+    }
     }
     // sombra do lábio sobre os dentes e nos cantos da boca (a luz vem de frente; o lábio projeta sombra para dentro)
     ctx.save(); /* o traço fica fora da boca (cortado); só a sombra cai para dentro */ ctx.translate(0, -Hc); ctx.beginPath(); M.lips.slice(0, 11).forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.shadowOffsetY = Hc * ctx.getTransform().d; ctx.shadowColor = 'rgba(25,8,8,.55)'; ctx.shadowBlur = Math.max(4, Hc * .25 * ctx.getTransform().d); ctx.lineWidth = Math.max(2, Hc * .08); ctx.strokeStyle = '#000'; ctx.stroke(); ctx.restore();
@@ -856,15 +895,16 @@ function drawDsd(ctx, s, lw, sel = null) {
 }
 // Biblioteca de dentes (texturas reais recortadas de fotografias; importada pelo utilizador e guardada só neste dispositivo):
 // { famílias: { A: { c|l|k|p: { tex: dataURL (mesial à esquerda), ar, uv } } } }
-const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=73';
+const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=74';
 function tlibImg(url) { let im = TLIB_IMG.get(url); if (!im) { im = new Image(); im.onload = () => { if (S.step === 'proposta') { renderPView(); } }; im.src = url; TLIB_IMG.set(url, im); } return im.complete && im.naturalWidth ? im : null; }
 // biblioteca incluída na app (lib/dentes.json) + formas importadas pelo utilizador (S.settings.tlib)
-let TLIB_BUILTIN = null;
-fetch('lib/dentes.json?v=73').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
+let TLIB_BUILTIN = null, ARCS = []; // ARCS: arcadas superiores reais completas (foto + posição de cada dente)
+const arcOf = d => d.arc === 'x' ? null : (ARCS.find(a => a.id === d.arc) || ARCS[0] || null);
+fetch('lib/dentes.json?v=74').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; ARCS = (j.arcos || []).map(a => ({ ...a, url: a.img + '?v=74' })); if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
 const tlib = () => (TLIB_BUILTIN || S.settings.tlib) ? { ...(TLIB_BUILTIN || {}), ...(S.settings.tlib || {}) } : null;
-const tlibLoaded = () => [GUM_TEX].concat(Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).every(u => TLIB_IMG.get(u)?.complete);
+const tlibLoaded = () => [GUM_TEX].concat(ARCS.map(a => a.url), Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).every(u => TLIB_IMG.get(u)?.complete);
 // carrega todas as texturas (antes de exportar e ao entrar na Proposta)
-const tlibReady = () => Promise.all([GUM_TEX].concat(Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).map(u => { tlibImg(u); const im = TLIB_IMG.get(u); return im.decode ? im.decode().catch(() => {}) : null; }));
+const tlibReady = () => Promise.all([GUM_TEX].concat(ARCS.map(a => a.url), Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).map(u => { tlibImg(u); const im = TLIB_IMG.get(u); return im.decode ? im.decode().catch(() => {}) : null; }));
 function tlibTex(fam, type) { const F = tlib()?.[fam]; if (!F) return null; const e = F[type] || (type === 'p' ? F.k : type === 'm' ? (F.p || F.k) : null) || F.c; return e ? tlibImg(e.tex) : null; }
 const canDsd = s => !!(s.dsd?.on && s.photos.sorA && dsdModel(s));
 // atual | desenho, lado a lado (exportação)
@@ -2350,6 +2390,7 @@ function renderDsdCard() {
         ${sl('ratio', 'Lateral/central (proporção)', .6, .8, .01, M.r, '')}${sl('arch', 'Largura do arco (por lado)', -3, 3, .25, d.arch, ' mm')}
         ${d.real ? sl('lum', 'Brilho (mais escuro ↔ mais claro)', -1, 1, .05, d.lum || 0, '') + sl('warm', 'Tom (mais frio ↔ mais quente)', -1, 1, .05, d.warm || 0, '') : ''}</div>
       <div class="row wr" style="margin-top:8px"><div class="seg" role="group" aria-label="Aspeto"><button data-dsdmode="1" class="${d.real ? 'on' : ''}">Realista</button><button data-dsdmode="0" class="${d.real ? '' : 'on'}">Contornos</button></div>${d.real ? `<span class="small muted">cor ${esc(String(s.cor || 'A2'))} (campo «Cor»)</span>` : `<label class="chk"><input type="checkbox" data-dsdfill ${d.fill ? 'checked' : ''}> Preencher os dentes</label>`}</div>
+      ${d.real && ARCS.length ? `<div class="row wr" style="margin-top:8px"><span class="small muted">Dentes:</span><div class="seg" role="group" aria-label="Origem dos dentes">${ARCS.map((a, i) => `<button data-arc="${a.id}" class="${arcOf(d)?.id === a.id ? 'on' : ''}">Arcada real ${i + 1}</button>`).join('')}<button data-arc="x" class="${arcOf(d) ? '' : 'on'}">Dente a dente</button></div></div>` : ''}
       ${tlib() ? (true ? `<div class="famrow"><span class="small muted">Forma:</span>${Object.entries(tlib()).map(([F, e]) => `<button class="fam${(d.fam || Object.keys(tlib())[0]) === F ? ' on' : ''}" data-fam="${F}" title="Família ${F}"><img src="${e.c?.tex || ''}" alt=""><span>${F}</span></button>`).join('')}</div>` : '')
         : `<p class="small muted" style="margin:6px 0 0">A carregar a biblioteca de dentes…</p>`}
       ${d.real ? `<p class="small muted" style="margin:6px 0 0"><label class="linkb">+ Acrescentar formas (ficheiro de biblioteca)<input type="file" accept=".json,application/json" data-tlibin hidden></label></p>` : ''}
@@ -2361,6 +2402,7 @@ function renderDsdCard() {
   $('[data-dsdfill]', el)?.addEventListener('change', e => { d.fill = e.target.checked; save(); renderPView(); });
   $('[data-dsdreset]', el)?.addEventListener('click', () => { Object.assign(d, { len: 0, wid: 0, ratio: null, arch: 0, lum: 0, warm: 0, t: {} }); save(); renderDsdCard(); renderPView(); });
   for (const b of $$('[data-dsdmode]', el)) b.onclick = () => { d.real = b.dataset.dsdmode === '1'; save(); renderDsdCard(); renderPView(); };
+  for (const b of $$('[data-arc]', el)) b.onclick = () => { d.arc = b.dataset.arc; save(); renderDsdCard(); renderPView(); };
   for (const b of $$('[data-fam]', el)) b.onclick = () => { d.fam = b.dataset.fam; save(); renderDsdCard(); renderPView(); };
   $('[data-tlibin]', el)?.addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; try { const j = JSON.parse(await f.text()), L = j.familias || j; if (!Object.values(L).some(v => v?.c?.tex)) throw 0; const mine = { ...(S.settings.tlib || {}) }; for (const [k, v] of Object.entries(L)) mine[TLIB_BUILTIN?.[k] ? k + '2' : k] = v; S.settings.tlib = mine; saveSettings(); toast(`Acrescentadas ${Object.keys(L).length} formas`, 'ok'); renderDsdCard(); } catch { toast('Ficheiro de biblioteca inválido', 'bad'); } });
   $('[data-dsdedit]', el)?.addEventListener('click', () => { PV.slot = 'sorA'; PV.mode = 'dsd'; PV.ini = false; PV.dsdEdit = true; pvFull(findings(s)); });
@@ -3071,4 +3113,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, dsdModel, dsdTex, dsdPair, dentalAuto, LIP_IN, cmpCanvas, iniSess, addIni, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, dsdModel, dsdTex, dsdArc, dsdPair, dentalAuto, LIP_IN, cmpCanvas, iniSess, addIni, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
