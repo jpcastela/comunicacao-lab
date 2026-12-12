@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=66';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=67';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -612,7 +612,7 @@ const sugPending = (p, slot) => !!p?.sugD && needKeys(slot).some(kk => p.sugD[kk
 // A partir da proposta validada desenha a arcada superior (16 a 26) sobre a foto do sorriso máximo, cortada pelo contorno
 // interior dos lábios: centrais pelo bordo (repouso) e margem (sorriso), laterais e caninos pelas relações padrão, larguras
 // aparentes por proporção constante (RED), últimos dentes até ao corredor bucal pretendido. É uma simulação para comunicar.
-const DSD_DEF = { on: false, len: 0, wid: 0, ratio: null, arch: 0, fill: true, real: false, fam: '', t: {} };
+const DSD_DEF = { on: false, len: 0, wid: 0, ratio: null, arch: 0, fill: true, real: true, fam: '', t: {} };
 const dsdOf = s => { s.dsd ||= { ...DSD_DEF }; return s.dsd; };
 const DSD_T = [['11', '21', 'c'], ['12', '22', 'l'], ['13', '23', 'k'], ['14', '24', 'p'], ['15', '25', 'p'], ['16', '26', 'm']];
 function dsdLips(s) { // contorno interior dos lábios (guardado na foto; calculado quando é preciso)
@@ -723,7 +723,10 @@ function drawDsd(ctx, s, lw, sel = null) {
 // { famílias: { A: { c|l|k|p: { tex: dataURL (mesial à esquerda), ar, uv } } } }
 const TLIB_IMG = new Map();
 function tlibImg(url) { let im = TLIB_IMG.get(url); if (!im) { im = new Image(); im.onload = () => { if (S.step === 'proposta') { renderPView(); } }; im.src = url; TLIB_IMG.set(url, im); } return im.complete && im.naturalWidth ? im : null; }
-const tlib = () => S.settings.tlib || null;
+// biblioteca incluída na app (lib/dentes.json) + formas importadas pelo utilizador (S.settings.tlib)
+let TLIB_BUILTIN = null;
+fetch('lib/dentes.json?v=67').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
+const tlib = () => (TLIB_BUILTIN || S.settings.tlib) ? { ...(TLIB_BUILTIN || {}), ...(S.settings.tlib || {}) } : null;
 const tlibLoaded = () => Object.values(tlib() || {}).flatMap(F => Object.values(F)).every(e => TLIB_IMG.get(e.tex)?.complete);
 // carrega todas as texturas (antes de exportar e ao entrar na Proposta)
 const tlibReady = () => Promise.all(Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => { tlibImg(e.tex); const im = TLIB_IMG.get(e.tex); return im.decode ? im.decode().catch(() => {}) : null; }));
@@ -2210,19 +2213,20 @@ function renderDsdCard() {
     ${d.on ? (why ? `<p class="small warn-t">${why}</p>` : `<p class="small muted" style="margin:6px 0 10px">Centrais pelo bordo (repouso) e pela margem (sorriso); laterais e caninos pelas relações padrão; larguras aparentes em proporção constante; últimos dentes até ao corredor bucal pretendido. Ajuste abaixo; a proposta não muda.</p>
       <div class="grid dsdgrid">${sl('len', 'Comprimento dos centrais', -2, 2, .25, d.len, ' mm')}${sl('wid', 'Largura dos centrais', -1, 1, .25, d.wid, ' mm')}
         ${sl('ratio', 'Lateral/central (proporção)', .6, .8, .01, M.r, '')}${sl('arch', 'Largura do arco (por lado)', -3, 3, .25, d.arch, ' mm')}</div>
-      <div class="row wr" style="margin-top:8px"><label class="chk"><input type="checkbox" data-dsdreal ${d.real ? 'checked' : ''} ${tlib() ? '' : 'disabled'}> Realista (biblioteca de dentes, cor ${esc(String(s.cor || 'A2'))})</label>${d.real ? '' : `<label class="chk"><input type="checkbox" data-dsdfill ${d.fill ? 'checked' : ''}> Preencher os dentes</label>`}</div>
+      <div class="row wr" style="margin-top:8px"><div class="seg" role="group" aria-label="Aspeto"><button data-dsdmode="1" class="${d.real ? 'on' : ''}">Realista</button><button data-dsdmode="0" class="${d.real ? '' : 'on'}">Contornos</button></div>${d.real ? `<span class="small muted">cor ${esc(String(s.cor || 'A2'))} (campo «Cor»)</span>` : `<label class="chk"><input type="checkbox" data-dsdfill ${d.fill ? 'checked' : ''}> Preencher os dentes</label>`}</div>
       ${tlib() ? (d.real ? `<div class="famrow"><span class="small muted">Forma:</span>${Object.entries(tlib()).map(([F, e]) => `<button class="fam${(d.fam || Object.keys(tlib())[0]) === F ? ' on' : ''}" data-fam="${F}" title="Família ${F}"><img src="${e.c?.tex || ''}" alt=""><span>${F}</span></button>`).join('')}</div>` : '')
-        : `<p class="small muted" style="margin:6px 0 0">Para o modo realista, importe uma biblioteca de dentes (ficheiro .json). <label class="linkb">Importar biblioteca<input type="file" accept=".json,application/json" data-tlibin hidden></label></p>`}
+        : `<p class="small muted" style="margin:6px 0 0">A carregar a biblioteca de dentes…</p>`}
+      ${d.real ? `<p class="small muted" style="margin:6px 0 0"><label class="linkb">+ Acrescentar formas (ficheiro de biblioteca)<input type="file" accept=".json,application/json" data-tlibin hidden></label></p>` : ''}
       <div class="row wr" style="margin-top:8px"><button data-dsdreset>Repor</button><span class="sp"></span><button data-dsdedit>✎ Ajustar dentes à mão</button><button class="primary" data-dsdview>Ver antes / depois</button></div>
       ${Object.keys(d.t || {}).length ? `<p class="small muted" style="margin:6px 0 0">Ajustes manuais em ${Object.keys(d.t).length} dente(s).</p>` : ''}
       <p class="small muted" style="margin:8px 0 0">Central: ${f(M.W1.toFixed(1))} × ${f(M.L1.toFixed(1))} mm (${Math.round(M.W1 / M.L1 * 100)}%). É uma simulação para comunicar a ideia — não substitui o enceramento nem a prova.</p>`) : ''}`;
-  $('[data-dsdon]', el).onchange = e => { d.on = e.target.checked; save(); if (d.on) { PV.slot = 'sorA'; PV.mode = 'dsd'; PV.ini = false; } else if (PV.mode === 'dsd') PV.mode = 'lines'; renderDsdCard(); renderPView(); };
+  $('[data-dsdon]', el).onchange = e => { d.on = e.target.checked; if (d.on && d.real == null) d.real = true; save(); if (d.on) { PV.slot = 'sorA'; PV.mode = 'dsd'; PV.ini = false; } else if (PV.mode === 'dsd') PV.mode = 'lines'; renderDsdCard(); renderPView(); };
   for (const i of $$('[data-dsd]', el)) { i.oninput = () => { d[i.dataset.dsd] = +i.value; $('b', i.parentNode).textContent = f(i.value) + (i.dataset.dsd === 'ratio' ? '' : ' mm'); PV.slot = 'sorA'; PV.mode = 'dsd'; renderPView(); }; i.onchange = () => { save(); renderDsdCard(); }; }
   $('[data-dsdfill]', el)?.addEventListener('change', e => { d.fill = e.target.checked; save(); renderPView(); });
   $('[data-dsdreset]', el)?.addEventListener('click', () => { Object.assign(d, { len: 0, wid: 0, ratio: null, arch: 0, t: {} }); save(); renderDsdCard(); renderPView(); });
-  $('[data-dsdreal]', el)?.addEventListener('change', e => { d.real = e.target.checked; save(); renderDsdCard(); renderPView(); });
+  for (const b of $$('[data-dsdmode]', el)) b.onclick = () => { d.real = b.dataset.dsdmode === '1'; save(); renderDsdCard(); renderPView(); };
   for (const b of $$('[data-fam]', el)) b.onclick = () => { d.fam = b.dataset.fam; save(); renderDsdCard(); renderPView(); };
-  $('[data-tlibin]', el)?.addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; try { const j = JSON.parse(await f.text()), L = j.familias || j; if (!Object.values(L).some(v => v?.c?.tex)) throw 0; S.settings.tlib = L; saveSettings(); toast(`Biblioteca importada: ${Object.keys(L).length} formas`, 'ok'); renderDsdCard(); } catch { toast('Ficheiro de biblioteca inválido', 'bad'); } });
+  $('[data-tlibin]', el)?.addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; try { const j = JSON.parse(await f.text()), L = j.familias || j; if (!Object.values(L).some(v => v?.c?.tex)) throw 0; const mine = { ...(S.settings.tlib || {}) }; for (const [k, v] of Object.entries(L)) mine[TLIB_BUILTIN?.[k] ? k + '2' : k] = v; S.settings.tlib = mine; saveSettings(); toast(`Acrescentadas ${Object.keys(L).length} formas`, 'ok'); renderDsdCard(); } catch { toast('Ficheiro de biblioteca inválido', 'bad'); } });
   $('[data-dsdedit]', el)?.addEventListener('click', () => { PV.slot = 'sorA'; PV.mode = 'dsd'; PV.ini = false; PV.dsdEdit = true; pvFull(findings(s)); });
   $('[data-dsdview]', el)?.addEventListener('click', () => { PV.slot = 'sorA'; PV.mode = 'dsd'; PV.ini = false; pvFull(findings(s)); });
 }
