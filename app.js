@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=62';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=63';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -508,6 +508,7 @@ const SUG_V = 2;
 const LIP_IN = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95];
 function dentalAuto(p, slot, img, A = analyze(img, p.W, p.H)) {
   if (!A || !p.icPx) return null;
+  if (!p.lipIn) p.lipIn = LIP_IN.map(i => { const q = A.L(i); return { x: q.x, y: q.y }; });
   const poly = LIP_IN.map(i => toDisp(A.L(i), p));
   const x0 = Math.min(...poly.map(q => q.x)), x1 = Math.max(...poly.map(q => q.x)), y0 = Math.min(...poly.map(q => q.y)), y1 = Math.max(...poly.map(q => q.y));
   const mw = x1 - x0; if (mw < 20) return null;
@@ -605,6 +606,97 @@ function suggestDental(p, slot, img, force = false) {
   return Object.keys(p.sugD).length > 0;
 }
 const sugPending = (p, slot) => !!p?.sugD && needKeys(slot).some(kk => p.sugD[kk] && !p.moved?.[kk]);
+
+
+// ================= desenho do sorriso (pré-visualização 2D, opcional) =================
+// A partir da proposta validada desenha a arcada superior (16 a 26) sobre a foto do sorriso máximo, cortada pelo contorno
+// interior dos lábios: centrais pelo bordo (repouso) e margem (sorriso), laterais e caninos pelas relações padrão, larguras
+// aparentes por proporção constante (RED), últimos dentes até ao corredor bucal pretendido. É uma simulação para comunicar.
+const DSD_DEF = { on: false, len: 0, wid: 0, ratio: null, arch: 0, fill: true };
+const dsdOf = s => { s.dsd ||= { ...DSD_DEF }; return s.dsd; };
+const DSD_T = [['11', '21', 'c'], ['12', '22', 'l'], ['13', '23', 'k'], ['14', '24', 'p'], ['15', '25', 'p'], ['16', '26', 'm']];
+function dsdLips(s) { // contorno interior dos lábios (guardado na foto; calculado quando é preciso)
+  const p = s.photos.sorA, img = imgOf(s, 'sorA'); if (!p) return null;
+  if (!p.lipIn && img && landmarker) { const A = analyze(img, p.W, p.H); if (A) { p.lipIn = LIP_IN.map(i => { const q = A.L(i); return { x: q.x, y: q.y }; }); save(); } }
+  return p.lipIn ? p.lipIn.map(q => toDisp(q, p)) : null;
+}
+function dsdModel(s) {
+  const p = s.photos.sorA, slot = slotOf('sorA'); if (!p?.pts || !groupOk(p, 'smile') || !p.pts.C1 || !p.pts.C2) return null;
+  const D = dispPts(p, slot), sc = mmpxOf(p, slot, s); if (!sc?.mm) return null;
+  const px = v => v / sc.mm, d = dsdOf(s), rows = findings(s), acc = k => { const r = rows.find(x => x.key === k); return r && r.prop && decision(s, r) !== 'ignore' ? r : null; };
+  const [C1, C2] = D.C1.x < D.C2.x ? [D.C1, D.C2] : [D.C2, D.C1];
+  const midX = acc('lm') && D.F ? D.F.x : groupOk(p, 'lm') ? D.M2.x : (D.F?.x ?? (C1.x + C2.x) / 2);
+  const dE = acc('rest')?.dEdge || 0, edgeY = D.SI.y + px(dE + d.len);
+  const tp = toothPx(s), sa = tp && mmpxOf(tp.p, slotOf('afast'), s), W1 = (tp && sa ? (tp.w11 + tp.w21) / 2 * sa.mm : 8.5) + d.wid;
+  const sm = acc('smile'), g = rows.find(x => x.key === 'smile')?.m?.gingMm;
+  const marginY = !p.hid?.SZ && D.SZ ? D.SZ.y - (sm && g != null ? px(g - rule('ging')) : 0) : edgeY - px(W1 / .79);
+  const L1 = (edgeY - marginY) * sc.mm, r = d.ratio ?? clamp((rule('lcMin') + rule('lcMax')) / 200, .6, .75);
+  // larguras aparentes (vista frontal): laterais e caninos em proporção constante (RED); pré-molares e molar com a
+  // redução habitual de vista frontal (≈ 0,9 · 0,8 · 0,8 do anterior), depois ajustados ao corredor bucal pretendido
+  const w = [1, r, r * r, r * r * .9, r * r * .72, r * r * .58].map(f => W1 * f);
+  // corredor bucal pretendido: o último dente chega até à comissura menos o corredor alvo de cada lado (+ ajuste do arco)
+  const SW = C2.x - C1.x, cbOk = groupOk(p, 'cb'), cb = acc('cb');
+  const tgtSide = (cur) => cb ? Math.min(cur, rule('cbMax') / 200 * SW) : cur;
+  const reach = side => { // distância (px) da linha média ao último dente desse lado
+    if (!cbOk) return null; const cur = side < 0 ? Math.max(0, (D.D1.x < D.D2.x ? D.D1 : D.D2).x - C1.x) : Math.max(0, C2.x - (D.D1.x < D.D2.x ? D.D2 : D.D1).x);
+    return (side < 0 ? midX - (C1.x + tgtSide(cur)) : (C2.x - tgtSide(cur)) - midX) + px(d.arch);
+  };
+  const up = [0, 1, .5, 1, 1.3, 1.6], lenF = [1, null, 1, .8, .75, .7], teeth = [];
+  for (const side of [-1, 1]) {
+    const ww = w.map(px), R = reach(side), front = ww[0] + ww[1] + ww[2], back = ww[3] + ww[4] + ww[5];
+    const f = R != null ? clamp((R - front) / back, .5, 2.2) : 1; for (let i = 3; i < 6; i++) ww[i] *= f;
+    let x = midX;
+    DSD_T.forEach(([a, b, type], i) => {
+      const yE = edgeY - px(up[i]), yM = i === 1 ? marginY + px(.75) : i === 2 ? marginY : i === 0 ? marginY : yE - px(L1 * lenF[i]);
+      teeth.push({ t: side < 0 ? a : b, type, x0: x, x1: x + side * ww[i], yM, yE }); x += side * ww[i];
+    });
+  }
+  return { teeth, midX, edgeY, marginY, W1, L1, r, sc, lips: dsdLips(s) };
+}
+// contorno de um dente em coordenadas locais (u: mesial→distal, v: cervical→incisal)
+const DSD_SHAPE = {
+  c: [[.04, .2], [.28, .03], [.6, 0], [.88, .05], [.98, .2], [1, .8], [.97, .94], [.85, 1], [.12, 1], [.02, .97], [0, .85]],
+  l: [[0, .22], [.3, .05], [.6, 0], [.88, .08], [1, .28], [1, .72], [.92, .92], [.75, 1], [.18, 1], [.04, .95], [0, .82]],
+  k: [[0, .22], [.25, .05], [.5, 0], [.8, .06], [1, .25], [1, .62], [.75, .86], [.48, 1], [.2, .88], [0, .7]],
+  p: [[0, .25], [.3, .04], [.55, 0], [.85, .06], [1, .3], [1, .66], [.75, .88], [.5, 1], [.25, .88], [0, .66]],
+  m: [[0, .28], [.3, .05], [.6, 0], [.9, .08], [1, .3], [1, .72], [.88, .95], [.72, 1], [.55, .92], [.4, 1], [.18, .95], [0, .72]],
+};
+function dsdPath(ctx, T) {
+  const pts = DSD_SHAPE[T.type].map(([u, v]) => ({ x: T.x0 + (T.x1 - T.x0) * u, y: T.yM + (T.yE - T.yM) * v })), n = pts.length;
+  ctx.beginPath(); const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); let m0 = mid(pts[n - 1], pts[0]); ctx.moveTo(m0.x, m0.y);
+  for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n], m1 = mid(a, b); ctx.quadraticCurveTo(a.x, a.y, m1.x, m1.y); }
+  ctx.closePath();
+}
+function drawDsd(ctx, s, lw) {
+  const M = dsdModel(s); if (!M) return false; const d = dsdOf(s);
+  ctx.save();
+  if (M.lips?.length > 3) { ctx.beginPath(); M.lips.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.closePath(); ctx.clip(); }
+  for (const T of M.teeth) {
+    dsdPath(ctx, T);
+    if (d.fill) { const g = ctx.createLinearGradient(0, T.yM, 0, T.yE); g.addColorStop(0, 'rgba(255,244,226,.42)'); g.addColorStop(.7, 'rgba(255,255,255,.30)'); g.addColorStop(1, 'rgba(225,235,245,.22)'); ctx.fillStyle = g; ctx.fill(); }
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = lw * .9; ctx.stroke();
+  }
+  ctx.restore();
+  // linha média e plano (fora do corte, finas)
+  ctx.save(); ctx.strokeStyle = 'rgba(255,79,18,.9)'; ctx.lineWidth = lw * .6; ctx.setLineDash([lw * 3, lw * 2]);
+  ctx.beginPath(); ctx.moveTo(M.midX, M.marginY - (M.edgeY - M.marginY) * .4); ctx.lineTo(M.midX, M.edgeY + (M.edgeY - M.marginY) * .4); ctx.stroke(); ctx.restore();
+  return true;
+}
+const canDsd = s => !!(s.dsd?.on && s.photos.sorA && dsdModel(s));
+// atual | desenho, lado a lado (exportação)
+function dsdPair(s, o = {}) {
+  const a = renderPhoto(s, 'sorA', 'plain', o), b = renderPhoto(s, 'sorA', 'dsd', o); if (!a || !b) return null;
+  const p = s.photos.sorA, M = dsdModel(s), k = a.width / p.W;
+  // recorta à zona do sorriso para os dentes ficarem grandes
+  const xs = M.teeth.flatMap(T => [T.x0, T.x1]), x0 = Math.min(...xs), x1 = Math.max(...xs), cx = (x0 + x1) / 2, ww = (x1 - x0) * 1.9, hh = ww * .62, cy = (M.marginY + M.edgeY) / 2;
+  const r = { x: clamp((cx - ww / 2) * k, 0, a.width - 10), y: clamp((cy - hh / 2) * k, 0, a.height - 10) }; r.w = Math.min(ww * k, a.width - r.x); r.h = Math.min(hh * k, a.height - r.y);
+  const H = Math.round(r.h), W = Math.round(r.w), gap = Math.round(H * .02), band = Math.round(H * .09);
+  const c = document.createElement('canvas'); c.width = W * 2 + gap; c.height = H + band; const x = c.getContext('2d');
+  x.fillStyle = o.bg || '#000'; x.fillRect(0, 0, c.width, c.height); x.drawImage(a, r.x, r.y, r.w, r.h, 0, band, W, H); x.drawImage(b, r.x, r.y, r.w, r.h, W + gap, band, W, H);
+  x.font = `700 ${Math.round(band * .5)}px ${JK ? "'Plus Jakarta Sans'," : ''} system-ui, sans-serif`; x.textBaseline = 'middle'; x.textAlign = 'center';
+  x.fillStyle = '#a3a3ab'; x.fillText('ATUAL', W / 2, band / 2); x.fillStyle = '#ff4f12'; x.fillText('DESENHO PROPOSTO', W + gap + W / 2, band / 2);
+  return c;
+}
 
 // ================= escala =================
 const ownCal = p => p?.calOn && p.calMm > 0 && p.pts?.S1 ? p.calMm / Math.max(1, dist(p.pts.S1, p.pts.S2)) : null;
@@ -1262,7 +1354,8 @@ function renderPhoto(s, id, mode = 'plain', o = {}) {
   const lw = Math.max(2, p.W / 450) * (o.maxW && o.maxW < 500 ? 1.8 : 1);
   if (mode === 'ref') { // só as referências faciais: bipupilar e linha média facial
     if (hasRef(p) && !o.noRef) { const D = dispPts(p, slot); ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(-p.W, D.E.y); ctx.lineTo(2 * p.W, D.E.y); ctx.moveTo(D.F.x, -p.H); ctx.lineTo(D.F.x, 2 * p.H); ctx.stroke(); ctx.restore(); }
-  } else if (mode !== 'plain' && p.pts) drawOverlay(ctx, p, slot, s, { lw, handles: false, sim: mode === 'sim', noRef: o.noRef });
+  } else if (mode === 'dsd') drawDsd(ctx, s, lw);
+  else if (mode !== 'plain' && p.pts) drawOverlay(ctx, p, slot, s, { lw, handles: false, sim: mode === 'sim', noRef: o.noRef });
   return c;
 }
 // Escala anatómica de uma foto (px da foto nivelada por distância intercantal) e ponto central para alinhar a comparação
@@ -2025,9 +2118,29 @@ function editorAction(a) {
 }
 
 // ================= passo 4: proposta =================
+// Cartão do desenho do sorriso (opcional): ligar, ajustar e ver antes/depois
+function renderDsdCard() {
+  const el = $('#dsdCard'); if (!el) return;
+  const s = sess(), d = dsdOf(s), M = d.on ? dsdModel(s) : null, f = v => String(+(+v).toFixed(2)).replace('.', ',');
+  const why = !s.photos.sorA ? 'Falta a foto 3 (sorriso máximo).' : !groupOk(s.photos.sorA, 'smile') ? 'Marque o bordo e o zénite do 11 na foto 3.' : !M ? 'Falta a escala ou as comissuras na foto 3.' : '';
+  const sl = (k, l, min, max, st, v, unit) => `<label class="fld dsl"><span>${l} <b>${f(v)}${unit}</b></span><input type="range" min="${min}" max="${max}" step="${st}" value="${v}" data-dsd="${k}"></label>`;
+  el.innerHTML = `<h2>Desenho do sorriso <small>opcional · simulação 2D sobre a foto 3</small></h2>
+    <label class="chk"><input type="checkbox" data-dsdon ${d.on ? 'checked' : ''}> Criar a pré-visualização da arcada superior (16 a 26) a partir da proposta</label>
+    ${d.on ? (why ? `<p class="small warn-t">${why}</p>` : `<p class="small muted" style="margin:6px 0 10px">Centrais pelo bordo (repouso) e pela margem (sorriso); laterais e caninos pelas relações padrão; larguras aparentes em proporção constante; últimos dentes até ao corredor bucal pretendido. Ajuste abaixo; a proposta não muda.</p>
+      <div class="grid dsdgrid">${sl('len', 'Comprimento dos centrais', -2, 2, .25, d.len, ' mm')}${sl('wid', 'Largura dos centrais', -1, 1, .25, d.wid, ' mm')}
+        ${sl('ratio', 'Lateral/central (proporção)', .6, .8, .01, M.r, '')}${sl('arch', 'Largura do arco (por lado)', -3, 3, .25, d.arch, ' mm')}</div>
+      <div class="row wr" style="margin-top:8px"><label class="chk"><input type="checkbox" data-dsdfill ${d.fill ? 'checked' : ''}> Preencher os dentes</label><span class="sp"></span><button data-dsdreset>Repor</button><button class="primary" data-dsdview>Ver antes / depois</button></div>
+      <p class="small muted" style="margin:8px 0 0">Central: ${f(M.W1.toFixed(1))} × ${f(M.L1.toFixed(1))} mm (${Math.round(M.W1 / M.L1 * 100)}%). É uma simulação para comunicar a ideia — não substitui o enceramento nem a prova.</p>`) : ''}`;
+  $('[data-dsdon]', el).onchange = e => { d.on = e.target.checked; save(); if (d.on) { PV.slot = 'sorA'; PV.mode = 'dsd'; PV.ini = false; } else if (PV.mode === 'dsd') PV.mode = 'lines'; renderDsdCard(); renderPView(); };
+  for (const i of $$('[data-dsd]', el)) { i.oninput = () => { d[i.dataset.dsd] = +i.value; $('b', i.parentNode).textContent = f(i.value) + (i.dataset.dsd === 'ratio' ? '' : ' mm'); PV.slot = 'sorA'; PV.mode = 'dsd'; renderPView(); }; i.onchange = () => { save(); renderDsdCard(); }; }
+  $('[data-dsdfill]', el)?.addEventListener('change', e => { d.fill = e.target.checked; save(); renderPView(); });
+  $('[data-dsdreset]', el)?.addEventListener('click', () => { Object.assign(d, { len: 0, wid: 0, ratio: null, arch: 0 }); save(); renderDsdCard(); renderPView(); });
+  $('[data-dsdview]', el)?.addEventListener('click', () => { PV.slot = 'sorA'; PV.mode = 'dsd'; PV.ini = false; pvFull(findings(s)); });
+}
 function renderProposta() {
   const s = sess(), el = $('[data-step=proposta]'), f = s.func;
   el.innerHTML = `<div class="pwrap"><aside class="pview" id="pview" aria-label="Fotos do caso"></aside><div class="pcol"><div id="learnTips"></div><div class="sumchips" id="sumchips"></div><div class="fcards" id="fcards"></div></div></div>
+    <div class="card" id="dsdCard"></div>
     <div class="card"><h2>Funcional <small>não medido em fotografia</small></h2><div class="grid">
       <label class="fld"><span>Esquema oclusal</span><select data-func="esquema"><option value="">—</option>${ESQUEMAS.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>
       <label class="fld"><span>Guia anterior</span><input type="text" data-func="guia" value="${esc(f.guia || '')}" placeholder="ex.: manter guia atual"></label>
@@ -2052,7 +2165,7 @@ function renderProposta() {
   });
   $('#rulesF').innerHTML = Object.entries(RULES).map(([k, [, l]]) => `<label class="fld"><span>${esc(l)}</span><input type="number" inputmode="decimal" step="0.5" data-rule="${k}" value="${rule(k)}"></label>`).join('');
   for (const inp of $$('[data-rule]', el)) inp.addEventListener('input', () => { S.settings.rules[inp.dataset.rule] = inp.value; saveSettings(); refreshProposta(); });
-  renderConsForm(); refreshProposta(); renderLearnPanel();
+  renderConsForm(); refreshProposta(); renderLearnPanel(); renderDsdCard();
 }
 // Painel de fotos no passo Proposta: ver a foto do critério enquanto se valida ou edita a proposta.
 // Modos: sem linhas, linhas e pontos marcados, simulação da posição pretendida (quando existe). Toque na foto para ampliar.
@@ -2070,9 +2183,9 @@ function renderPView(rows) {
   const ids = pvSlots(s, rows);
   if (!ids.length) { el.innerHTML = '<div class="pv-empty small muted">Sem fotos neste caso.</div>'; return; }
   if (!PV.slot || !ids.includes(PV.slot)) { const first = rows.find(r => statusOf(r) === 'bad' && r.src && ids.includes(r.src)); PV.slot = first?.src || ids[0]; PV.zoom = 1; }
-  const id = PV.slot, p = s.photos[id], slot = slotOf(id), canLines = !!(slot.lines && p.pts), canSim = canLines && hasSim(p, slot, s);
+  const id = PV.slot, p = s.photos[id], slot = slotOf(id), canLines = !!(slot.lines && p.pts), canSim = canLines && hasSim(p, slot, s), canD = id === 'sorA' && canDsd(s);
   if (PV.mode === 'sim' && !canSim) PV.mode = 'lines';
-  const mode = canLines ? PV.mode : 'plain', crit = PV.key && rows.find(r => r.key === PV.key && r.src === id);
+  const mode = PV.mode === 'dsd' ? (canD ? 'dsd' : 'lines') : canLines ? PV.mode : 'plain', crit = PV.key && rows.find(r => r.key === PV.key && r.src === id);
   el.classList.toggle('min', PV.hide);
   const I = iniFor(s), nPairs = I ? ids.filter(x => iniPhoto(s, x)).length : 0, cmpOn = !!(I && nPairs && (PV.ini ?? true)), hasIni = !!iniPhoto(s, id);
   el.innerHTML = `<div class="pv-h"><b>Fotos</b>${crit ? `<span class="small muted">· ${esc(crit.crit)}</span>` : ''}
@@ -2082,7 +2195,7 @@ function renderPView(rows) {
     <div class="pv-tabs" role="tablist">${ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}${cmpOn && iniPhoto(s, x) ? ' has-ini' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}${iniPhoto(s, x) ? ' — tem foto inicial' : ''}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('')}</div>
     ${cmpOn && !hasIni ? '<div class="small muted pv-noini">Sem foto inicial deste enquadramento — a mostrar só a do planeamento. As fotos com inicial estão assinaladas com ⇆.</div>' : ''}
     <div class="pv-stage"><div class="pv-img" id="pvImg" title="Toque para ampliar"></div>
-    <div class="pv-f">${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : '<span class="small muted">Foto sem marcações</span>'}
+    <div class="pv-f">${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : []), ...(canD ? [['dsd', 'Desenho']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : '<span class="small muted">Foto sem marcações</span>'}
       <span class="sp"></span>${slot.groups ? `<button class="ghost" data-mark="${id}">Ajustar pontos</button>` : ''}<button class="ghost" data-pva="full">Ampliar</button></div></div></div>`;
   if (!PV.hide) { const c = (cmpOn && cmpCanvas(s, id, mode, { maxW: 1400 })) || renderPhoto(s, id, mode, { maxW: 1800 }); if (c) mountZoom($('#pvImg'), c); }
   for (const b of $$('[data-pvc]', el)) b.onclick = () => { PV.ini = b.dataset.pvc === '1'; renderPView(); };
@@ -2100,12 +2213,19 @@ function pvFull(rows) {
     <div class="pv-fm" id="pvFm"></div></div></div>`, 'full');
   const show = id => {
     PV.slot = id; const p = s.photos[id], slot = slotOf(id), canLines = !!(slot.lines && p.pts), canSim = canLines && hasSim(p, slot, s);
-    const mode = !canLines ? 'plain' : PV.mode === 'sim' && !canSim ? 'lines' : PV.mode;
+    const canD = id === 'sorA' && canDsd(s), mode = PV.mode === 'dsd' ? (canD ? 'dsd' : 'lines') : !canLines ? 'plain' : PV.mode === 'sim' && !canSim ? 'lines' : PV.mode;
     $('#pvT', dlg).textContent = `${slotNum(id)}. ${slot.t}`;
     $('#pvTabs', dlg).innerHTML = ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('');
     const hasIni = !!iniPhoto(s, id);
-    $('#pvFm', dlg).innerHTML = `${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : ''}${iniFor(s) ? `<div class="seg"><button data-pvi class="${(PV.ini ?? true) && hasIni ? 'on' : ''}" aria-pressed="${(PV.ini ?? true) && hasIni}" ${hasIni ? '' : 'disabled title="Sem foto inicial deste enquadramento"'}>Inicial lado a lado</button></div>` : ''}`;
-    const c = ((PV.ini ?? true) && cmpCanvas(s, id, mode, { maxW: 2400 })) || renderPhoto(s, id, mode, { maxW: 3200 }); if (c) mountZoom($('#pvBig', dlg), c);
+    $('#pvFm', dlg).innerHTML = `${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : []), ...(canD ? [['dsd', 'Desenho']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : ''}${iniFor(s) ? `<div class="seg"><button data-pvi class="${(PV.ini ?? true) && hasIni ? 'on' : ''}" aria-pressed="${(PV.ini ?? true) && hasIni}" ${hasIni ? '' : 'disabled title="Sem foto inicial deste enquadramento"'}>Inicial lado a lado</button></div>` : ''}`;
+    let c = mode !== 'dsd' && ((PV.ini ?? true) && cmpCanvas(s, id, mode, { maxW: 2400 })) || renderPhoto(s, id, mode, { maxW: 3200 });
+    if (mode === 'dsd' && c) { // antes/depois: deslizar para comparar
+      const base = renderPhoto(s, id, 'plain', { maxW: 3200 }), over = c; c = document.createElement('canvas'); c.width = over.width; c.height = over.height;
+      const cx = c.getContext('2d'), paint = f => { cx.drawImage(over, 0, 0); const w = Math.round(c.width * f); if (w > 0) cx.drawImage(base, 0, 0, w, c.height, 0, 0, w, c.height); cx.fillStyle = '#ff4f12'; cx.fillRect(w - 2, 0, 4, c.height); };
+      paint(.5); $('#pvFm', dlg).insertAdjacentHTML('beforeend', '<div class="seg wipe"><span class="small">Atual</span><input type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Atual / desenho"><span class="small">Desenho</span></div>');
+      $('.wipe input', dlg).oninput = e => paint(+e.target.value);
+    }
+    if (c) mountZoom($('#pvBig', dlg), c);
     $('[data-pvi]', dlg)?.addEventListener('click', () => { PV.ini = !(PV.ini ?? true); show(id); });
     for (const b of $$('[data-pvs]', dlg)) b.onclick = () => show(b.dataset.pvs);
     for (const b of $$('[data-pvm]', dlg)) b.onclick = () => { PV.mode = b.dataset.pvm; show(id); };
@@ -2307,6 +2427,7 @@ function photoPlan(s, o) {
     else if (REF_SLOTS.includes(sl.id) && hasRef(p)) out.push({ kind: 'photo', slot: sl.id, mode: 'ref' });
     if (o.marks && o.sim && hasSim(p, sl, s)) out.push({ kind: 'photo', slot: sl.id, mode: 'sim' });
     if (o.ini !== false && iniPhoto(s, sl.id)) out.push({ kind: 'photo', slot: sl.id, mode: 'cmp' }); // inicial | planeamento
+    if (sl.id === 'sorA' && canDsd(s)) out.push({ kind: 'photo', slot: 'sorA', mode: 'dsdcmp' }); // atual | desenho
   }
   for (const id of extraIds(s)) if (imgOf(s, id)) out.push({ kind: 'photo', slot: id, mode: 'plain' }); // todas as fotos submetidas
   return out;
@@ -2344,7 +2465,7 @@ function deckPages(s, o, meas = measurer()) {
 }
 const slidePlan = (s, o) => deckPages(s, o);
 
-const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida', cmp: 'inicial e planeamento' };
+const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida', cmp: 'inicial e planeamento', dsdcmp: 'atual e desenho proposto (simulação 2D)' };
 const photoCaption = (id, mode) => isExtra(id) ? `Foto ${slotNum(id)} · Foto adicional` : `Foto ${slotNum(id)} · ${slotOf(id).t.replace('Face — ', '').replace(/^./, c => c.toUpperCase())}${PHOTO_CAP[mode] ? ` — ${PHOTO_CAP[mode]}` : ''}`;
 const fileBase = (s, o) => `ProsthoPlan - ${((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '')}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}`;
 // Logótipo «Prostho | Plan.»: a barra laranja entre as duas palavras evoca a linha média; o ponto final é laranja.
@@ -2413,7 +2534,7 @@ function drawPage(sf, pg, n, N, s, o, ctx) {
     chrome(photoCaption(pg.slot, pg.mode));
     // PowerPoint: bipupilar e linha média facial como linhas próprias sobre a foto (podem ser movidas no PowerPoint); no PDF ficam na imagem
     const p = s.photos[pg.slot], slot = slotOf(pg.slot), vec = !!sf.vector && pg.mode !== 'plain' && pg.mode !== 'cmp' && slot.face && hasRef(p);
-    const c = pg.mode === 'cmp' ? cmpCanvas(s, pg.slot, 'plain', { anon: o.anon, bg: '#000000', maxW: ctx.maxW }) : renderPhoto(s, pg.slot, pg.mode, { anon: o.anon, bg: '#000000', maxW: ctx.maxW, noRef: vec });
+    const c = pg.mode === 'dsdcmp' ? dsdPair(s, { anon: o.anon, bg: '#000000', maxW: ctx.maxW }) : pg.mode === 'cmp' ? cmpCanvas(s, pg.slot, 'plain', { anon: o.anon, bg: '#000000', maxW: ctx.maxW }) : renderPhoto(s, pg.slot, pg.mode, { anon: o.anon, bg: '#000000', maxW: ctx.maxW, noRef: vec });
     if (!c) return;
     const top = 1.12, bh = SH - top - .72, bw = SW - 2 * M, k = Math.min(bw / c.width, bh / c.height), w = c.width * k, h = c.height * k, x0 = M + (bw - w) / 2, y0 = top + (bh - h) / 2;
     sf.image(c.toDataURL('image/jpeg', .92), x0, y0, w, h, photoCaption(pg.slot, pg.mode));
@@ -2551,10 +2672,10 @@ function renderExportar() {
     $('[data-blogo]', el).onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/png,image/jpeg,image/webp,image/svg+xml'; f.onchange = async () => { if (!f.files[0]) return; try { S.settings.brand = await prepLogo(f.files[0]); saveSettings(); toast('Logótipo guardado', 'ok'); draw(); } catch (e) { console.error(e); toast('Não foi possível ler essa imagem', 'bad'); } }; f.click(); };
     $('[data-blogorm]', el)?.addEventListener('click', () => { delete S.settings.brand; saveSettings(); draw(); });
     $('[data-bplate]', el)?.addEventListener('change', e => { S.settings.brand.plate = e.target.checked; saveSettings(); draw(); });
-    const wrap = $('#slides'), K = { plain: '', ref: 'bipupilar + LM', lines: 'marcações', sim: 'simulação', cmp: 'inicial | planeamento' };
+    const wrap = $('#slides'), K = { plain: '', ref: 'bipupilar + LM', lines: 'marcações', sim: 'simulação', cmp: 'inicial | planeamento', dsdcmp: 'atual | desenho' };
     pages.forEach((it, n) => {
       const d = document.createElement('div'); d.className = 'sl';
-      if (it.kind === 'photo') { const c = it.mode === 'cmp' ? cmpCanvas(s, it.slot, 'plain', { maxW: 320, anon: o.anon, bg: '#000000' }) : renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
+      if (it.kind === 'photo') { const c = it.mode === 'dsdcmp' ? dsdPair(s, { maxW: 600, anon: o.anon, bg: '#000000' }) : it.mode === 'cmp' ? cmpCanvas(s, it.slot, 'plain', { maxW: 320, anon: o.anon, bg: '#000000' }) : renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
       else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover">${brandLogo() ? `<img class="blogo${brandLogo().plate ? ' plate' : ''}" src="${brandLogo().logo}" alt="">` : ''}<span class="wm">Prostho<span class="mid"></span>Plan<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
       else d.innerHTML = `<div class="tx"><b>Guidelines${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div>• <u style="text-decoration-color:#ff4f12"><b style="display:inline;font-size:inherit">${esc(b.it.l)}:</b></u> ${esc(b.it.v)}</div>`).join('')}</div>`;
       d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
@@ -2718,4 +2839,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, dentalAuto, LIP_IN, cmpCanvas, iniSess, addIni, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, dsdModel, dsdPair, dentalAuto, LIP_IN, cmpCanvas, iniSess, addIni, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
