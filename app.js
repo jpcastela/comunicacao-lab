@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=68';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=69';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -678,16 +678,23 @@ const mixHex = (h, k, to = [0, 0, 0]) => { const n = parseInt(h.slice(1), 16), c
 function drawDsd(ctx, s, lw, sel = null) {
   const M = dsdModel(s); if (!M) return false; const d = dsdOf(s), FAM = d.fam && tlib()?.[d.fam] ? d.fam : Object.keys(tlib() || {})[0];
   ctx.save();
-  if (M.lips?.length > 3) { ctx.beginPath(); M.lips.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.closePath(); ctx.clip(); }
+  if (M.lips?.length > 3) { // no modo realista o contorno alarga um pouco, para tapar a orla dos dentes atuais junto ao lábio
+    const cx = M.lips.reduce((t, q) => t + q.x, 0) / M.lips.length, cy = M.lips.reduce((t, q) => t + q.y, 0) / M.lips.length, e = d.real ? 1.06 : 1;
+    ctx.beginPath(); M.lips.forEach((q, i) => { const x = q.x, y = q.y < cy ? cy + (q.y - cy) * e : q.y; /* só o lábio superior sobe um pouco */ i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); ctx.clip(); }
   if (d.real && M.lips?.length > 3) { // realista (só com o contorno dos lábios, para a gengiva não sair da boca): tapa os dentes atuais, desenha gengiva e dentes opacos com cor, translucidez e sombra
     const T0 = M.teeth, xs = T0.flatMap(T => [T.x0, T.x1]), xL = Math.min(...xs) - 400, xR = Math.max(...xs) + 400, top = Math.min(...T0.map(T => T.yM)) - 2000;
     const byX = [...T0].sort((a, b) => Math.min(a.x0, a.x1) - Math.min(b.x0, b.x1));
     ctx.beginPath(); ctx.moveTo(xL, top); ctx.lineTo(xR, top); ctx.lineTo(xR, byX.at(-1).yE); for (const T of [...byX].reverse()) ctx.lineTo((T.x0 + T.x1) / 2, T.yE + (T.yE - T.yM) * .04); ctx.lineTo(xL, byX[0].yE); ctx.closePath();
     const dk = ctx.createLinearGradient(0, M.marginY, 0, M.edgeY); dk.addColorStop(0, '#3a1418'); dk.addColorStop(1, '#1d0a0c'); ctx.fillStyle = dk; ctx.fill();
-    ctx.beginPath(); ctx.moveTo(xL, top); ctx.lineTo(xR, top); ctx.lineTo(xR, byX.at(-1).yM + 2);
+    const gL = Math.min(...xs), gR = Math.max(...xs); // a gengiva acaba no último dente: para fora é corredor bucal (escuro)
+    ctx.beginPath(); ctx.moveTo(gL, top); ctx.lineTo(gR, top); ctx.lineTo(gR, byX.at(-1).yM + 2);
     for (const T of [...byX].reverse()) { const a = Math.max(T.x0, T.x1), b = Math.min(T.x0, T.x1), h = T.yE - T.yM; ctx.lineTo(a, T.yM + h * .4); ctx.quadraticCurveTo((a + b) / 2, T.yM - h * .08, b, T.yM + h * .4); }
-    ctx.lineTo(xL, byX[0].yM + 2); ctx.closePath();
-    const gg = ctx.createLinearGradient(0, M.marginY - (M.edgeY - M.marginY) * .5, 0, M.marginY + (M.edgeY - M.marginY) * .3); gg.addColorStop(0, '#b4505a'); gg.addColorStop(1, '#e08a8f'); ctx.fillStyle = gg; ctx.fill();
+    ctx.lineTo(gL, byX[0].yM + 2); ctx.closePath();
+    const Hc = M.edgeY - M.marginY, gg = ctx.createLinearGradient(0, M.marginY - Hc * .6, 0, M.marginY + Hc * .3); gg.addColorStop(0, '#b65a63'); gg.addColorStop(1, '#df9a98'); ctx.fillStyle = gg; ctx.fill();
+    const gt = tlibImg(GUM_TEX); // textura real de gengiva (das fotografias da biblioteca), esticada ao longo do arco
+    if (gt) { const xa = Math.min(...xs), xb = Math.max(...xs), y0 = Math.min(...T0.map(T => T.yM)) - Hc * .7, y1 = Math.max(...T0.map(T => T.yM)) + Hc * .45;
+      ctx.save(); ctx.clip(); ctx.globalAlpha = .92; ctx.drawImage(gt, xa - (xb - xa) * .04, y0, (xb - xa) * 1.08, y1 - y0); ctx.globalAlpha = 1;
+      const sh = ctx.createLinearGradient(0, y0, 0, y1); sh.addColorStop(0, 'rgba(110,30,40,.35)'); sh.addColorStop(.55, 'rgba(110,30,40,0)'); sh.addColorStop(1, 'rgba(255,215,210,.18)'); ctx.fillStyle = sh; ctx.fillRect(xa - 50, y0 - 2000, xb - xa + 100, y1 - y0 + 2000); ctx.restore(); }
     const base = shadeHex(s), fam = FAM;
     // fundo entre dentes: sombra interproximal (cor do dente escurecida), para não aparecerem buracos pretos entre coroas
     for (const T of M.teeth) { const a = Math.min(T.x0, T.x1), b = Math.max(T.x0, T.x1), w = b - a; const g = ctx.createLinearGradient(0, T.yM, 0, T.yE); g.addColorStop(0, mixHex(base, .55, [120, 60, 50])); g.addColorStop(1, mixHex(base, .7, [40, 25, 25])); ctx.fillStyle = g; ctx.fillRect(a - w * .08, T.yM + (T.yE - T.yM) * .15, w * 1.16, (T.yE - T.yM) * .8); }
@@ -724,15 +731,15 @@ function drawDsd(ctx, s, lw, sel = null) {
 }
 // Biblioteca de dentes (texturas reais recortadas de fotografias; importada pelo utilizador e guardada só neste dispositivo):
 // { famílias: { A: { c|l|k|p: { tex: dataURL (mesial à esquerda), ar, uv } } } }
-const TLIB_IMG = new Map();
+const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=69';
 function tlibImg(url) { let im = TLIB_IMG.get(url); if (!im) { im = new Image(); im.onload = () => { if (S.step === 'proposta') { renderPView(); } }; im.src = url; TLIB_IMG.set(url, im); } return im.complete && im.naturalWidth ? im : null; }
 // biblioteca incluída na app (lib/dentes.json) + formas importadas pelo utilizador (S.settings.tlib)
 let TLIB_BUILTIN = null;
-fetch('lib/dentes.json?v=68').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
+fetch('lib/dentes.json?v=69').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
 const tlib = () => (TLIB_BUILTIN || S.settings.tlib) ? { ...(TLIB_BUILTIN || {}), ...(S.settings.tlib || {}) } : null;
-const tlibLoaded = () => Object.values(tlib() || {}).flatMap(F => Object.values(F)).every(e => TLIB_IMG.get(e.tex)?.complete);
+const tlibLoaded = () => [GUM_TEX].concat(Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).every(u => TLIB_IMG.get(u)?.complete);
 // carrega todas as texturas (antes de exportar e ao entrar na Proposta)
-const tlibReady = () => Promise.all(Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => { tlibImg(e.tex); const im = TLIB_IMG.get(e.tex); return im.decode ? im.decode().catch(() => {}) : null; }));
+const tlibReady = () => Promise.all([GUM_TEX].concat(Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).map(u => { tlibImg(u); const im = TLIB_IMG.get(u); return im.decode ? im.decode().catch(() => {}) : null; }));
 function tlibTex(fam, type) { const F = tlib()?.[fam]; if (!F) return null; const e = F[type] || (type === 'p' ? F.k : type === 'm' ? (F.p || F.k) : null) || F.c; return e ? tlibImg(e.tex) : null; }
 const canDsd = s => !!(s.dsd?.on && s.photos.sorA && dsdModel(s));
 // atual | desenho, lado a lado (exportação)
