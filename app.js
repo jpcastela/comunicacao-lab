@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=63';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=64';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -2139,8 +2139,7 @@ function renderDsdCard() {
 }
 function renderProposta() {
   const s = sess(), el = $('[data-step=proposta]'), f = s.func;
-  el.innerHTML = `<div class="pwrap"><aside class="pview" id="pview" aria-label="Fotos do caso"></aside><div class="pcol"><div id="learnTips"></div><div class="sumchips" id="sumchips"></div><div class="fcards" id="fcards"></div></div></div>
-    <div class="card" id="dsdCard"></div>
+  el.innerHTML = `<div class="pwrap"><aside class="pview" id="pview" aria-label="Fotos do caso"></aside><div class="pcol"><div id="learnTips"></div><div class="sumchips" id="sumchips"></div><div class="card dsdc" id="dsdCard"></div><div class="fcards" id="fcards"></div></div></div>
     <div class="card"><h2>Funcional <small>não medido em fotografia</small></h2><div class="grid">
       <label class="fld"><span>Esquema oclusal</span><select data-func="esquema"><option value="">—</option>${ESQUEMAS.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>
       <label class="fld"><span>Guia anterior</span><input type="text" data-func="guia" value="${esc(f.guia || '')}" placeholder="ex.: manter guia atual"></label>
