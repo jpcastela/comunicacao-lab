@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=65';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=66';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -612,7 +612,7 @@ const sugPending = (p, slot) => !!p?.sugD && needKeys(slot).some(kk => p.sugD[kk
 // A partir da proposta validada desenha a arcada superior (16 a 26) sobre a foto do sorriso máximo, cortada pelo contorno
 // interior dos lábios: centrais pelo bordo (repouso) e margem (sorriso), laterais e caninos pelas relações padrão, larguras
 // aparentes por proporção constante (RED), últimos dentes até ao corredor bucal pretendido. É uma simulação para comunicar.
-const DSD_DEF = { on: false, len: 0, wid: 0, ratio: null, arch: 0, fill: true, real: false, t: {} };
+const DSD_DEF = { on: false, len: 0, wid: 0, ratio: null, arch: 0, fill: true, real: false, fam: '', t: {} };
 const dsdOf = s => { s.dsd ||= { ...DSD_DEF }; return s.dsd; };
 const DSD_T = [['11', '21', 'c'], ['12', '22', 'l'], ['13', '23', 'k'], ['14', '24', 'p'], ['15', '25', 'p'], ['16', '26', 'm']];
 function dsdLips(s) { // contorno interior dos lábios (guardado na foto; calculado quando é preciso)
@@ -687,9 +687,17 @@ function drawDsd(ctx, s, lw, sel = null) {
     for (const T of [...byX].reverse()) { const a = Math.max(T.x0, T.x1), b = Math.min(T.x0, T.x1), h = T.yE - T.yM; ctx.lineTo(a, T.yM + h * .32); ctx.quadraticCurveTo((a + b) / 2, T.yM - h * .06, b, T.yM + h * .32); }
     ctx.lineTo(xL, byX[0].yM + 2); ctx.closePath();
     const gg = ctx.createLinearGradient(0, M.marginY - (M.edgeY - M.marginY) * .5, 0, M.marginY + (M.edgeY - M.marginY) * .3); gg.addColorStop(0, '#b4505a'); gg.addColorStop(1, '#e08a8f'); ctx.fillStyle = gg; ctx.fill();
-    const base = shadeHex(s);
+    const base = shadeHex(s), fam = d.fam && tlib()?.[d.fam] ? d.fam : Object.keys(tlib() || {})[0];
     for (const T of M.teeth) {
       const i = DSD_T.findIndex(r => r[0] === T.t || r[1] === T.t), dark = [0, .03, .08, .16, .26, .38][i] || 0;
+      const tex = fam && tlibTex(fam, T.type);
+      if (tex) { // textura real, esticada para a largura e o comprimento planeados; tingida para a cor e escurecida nos posteriores
+        const tc = document.createElement('canvas'); tc.width = tex.naturalWidth; tc.height = tex.naturalHeight; const x = tc.getContext('2d');
+        x.drawImage(tex, 0, 0); x.globalCompositeOperation = 'source-atop'; x.globalAlpha = .22; x.fillStyle = base; x.fillRect(0, 0, tc.width, tc.height);
+        if (dark) { x.globalAlpha = dark; x.fillStyle = '#2a1a14'; x.fillRect(0, 0, tc.width, tc.height); }
+        const w = Math.abs(T.x1 - T.x0); ctx.save(); ctx.translate(T.x0, 0); if (T.x1 < T.x0) ctx.scale(-1, 1); ctx.drawImage(tc, 0, T.yM, w, T.yE - T.yM); ctx.restore();
+        continue;
+      }
       dsdPath(ctx, T); ctx.save(); ctx.clip();
       const g = ctx.createLinearGradient(0, T.yM, 0, T.yE); g.addColorStop(0, mixHex(base, .12 + dark, [190, 140, 70])); g.addColorStop(.35, mixHex(base, dark)); g.addColorStop(.82, mixHex(base, dark + .04, [210, 220, 230])); g.addColorStop(1, mixHex(base, .35 + dark, [150, 165, 185]));
       ctx.fillStyle = g; ctx.fillRect(Math.min(T.x0, T.x1) - 5, T.yM - 5, Math.abs(T.x1 - T.x0) + 10, T.yE - T.yM + 10);
@@ -711,6 +719,15 @@ function drawDsd(ctx, s, lw, sel = null) {
   ctx.beginPath(); ctx.moveTo(M.midX, M.marginY - (M.edgeY - M.marginY) * .4); ctx.lineTo(M.midX, M.edgeY + (M.edgeY - M.marginY) * .4); ctx.stroke(); ctx.restore();
   return true;
 }
+// Biblioteca de dentes (texturas reais recortadas de fotografias; importada pelo utilizador e guardada só neste dispositivo):
+// { famílias: { A: { c|l|k|p: { tex: dataURL (mesial à esquerda), ar, uv } } } }
+const TLIB_IMG = new Map();
+function tlibImg(url) { let im = TLIB_IMG.get(url); if (!im) { im = new Image(); im.onload = () => { if (S.step === 'proposta') { renderPView(); } }; im.src = url; TLIB_IMG.set(url, im); } return im.complete && im.naturalWidth ? im : null; }
+const tlib = () => S.settings.tlib || null;
+const tlibLoaded = () => Object.values(tlib() || {}).flatMap(F => Object.values(F)).every(e => TLIB_IMG.get(e.tex)?.complete);
+// carrega todas as texturas (antes de exportar e ao entrar na Proposta)
+const tlibReady = () => Promise.all(Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => { tlibImg(e.tex); const im = TLIB_IMG.get(e.tex); return im.decode ? im.decode().catch(() => {}) : null; }));
+function tlibTex(fam, type) { const F = tlib()?.[fam]; if (!F) return null; const e = F[type] || (type === 'p' ? F.k : type === 'm' ? (F.p || F.k) : null) || F.c; return e ? tlibImg(e.tex) : null; }
 const canDsd = s => !!(s.dsd?.on && s.photos.sorA && dsdModel(s));
 // atual | desenho, lado a lado (exportação)
 function dsdPair(s, o = {}) {
@@ -2193,7 +2210,9 @@ function renderDsdCard() {
     ${d.on ? (why ? `<p class="small warn-t">${why}</p>` : `<p class="small muted" style="margin:6px 0 10px">Centrais pelo bordo (repouso) e pela margem (sorriso); laterais e caninos pelas relações padrão; larguras aparentes em proporção constante; últimos dentes até ao corredor bucal pretendido. Ajuste abaixo; a proposta não muda.</p>
       <div class="grid dsdgrid">${sl('len', 'Comprimento dos centrais', -2, 2, .25, d.len, ' mm')}${sl('wid', 'Largura dos centrais', -1, 1, .25, d.wid, ' mm')}
         ${sl('ratio', 'Lateral/central (proporção)', .6, .8, .01, M.r, '')}${sl('arch', 'Largura do arco (por lado)', -3, 3, .25, d.arch, ' mm')}</div>
-      <div class="row wr" style="margin-top:8px"><label class="chk"><input type="checkbox" data-dsdreal ${d.real ? 'checked' : ''}> Realista (cor ${esc(String(s.cor || 'A2'))})</label>${d.real ? '' : `<label class="chk"><input type="checkbox" data-dsdfill ${d.fill ? 'checked' : ''}> Preencher os dentes</label>`}</div>
+      <div class="row wr" style="margin-top:8px"><label class="chk"><input type="checkbox" data-dsdreal ${d.real ? 'checked' : ''} ${tlib() ? '' : 'disabled'}> Realista (biblioteca de dentes, cor ${esc(String(s.cor || 'A2'))})</label>${d.real ? '' : `<label class="chk"><input type="checkbox" data-dsdfill ${d.fill ? 'checked' : ''}> Preencher os dentes</label>`}</div>
+      ${tlib() ? (d.real ? `<div class="famrow"><span class="small muted">Forma:</span>${Object.entries(tlib()).map(([F, e]) => `<button class="fam${(d.fam || Object.keys(tlib())[0]) === F ? ' on' : ''}" data-fam="${F}" title="Família ${F}"><img src="${e.c?.tex || ''}" alt=""><span>${F}</span></button>`).join('')}</div>` : '')
+        : `<p class="small muted" style="margin:6px 0 0">Para o modo realista, importe uma biblioteca de dentes (ficheiro .json). <label class="linkb">Importar biblioteca<input type="file" accept=".json,application/json" data-tlibin hidden></label></p>`}
       <div class="row wr" style="margin-top:8px"><button data-dsdreset>Repor</button><span class="sp"></span><button data-dsdedit>✎ Ajustar dentes à mão</button><button class="primary" data-dsdview>Ver antes / depois</button></div>
       ${Object.keys(d.t || {}).length ? `<p class="small muted" style="margin:6px 0 0">Ajustes manuais em ${Object.keys(d.t).length} dente(s).</p>` : ''}
       <p class="small muted" style="margin:8px 0 0">Central: ${f(M.W1.toFixed(1))} × ${f(M.L1.toFixed(1))} mm (${Math.round(M.W1 / M.L1 * 100)}%). É uma simulação para comunicar a ideia — não substitui o enceramento nem a prova.</p>`) : ''}`;
@@ -2202,10 +2221,13 @@ function renderDsdCard() {
   $('[data-dsdfill]', el)?.addEventListener('change', e => { d.fill = e.target.checked; save(); renderPView(); });
   $('[data-dsdreset]', el)?.addEventListener('click', () => { Object.assign(d, { len: 0, wid: 0, ratio: null, arch: 0, t: {} }); save(); renderDsdCard(); renderPView(); });
   $('[data-dsdreal]', el)?.addEventListener('change', e => { d.real = e.target.checked; save(); renderDsdCard(); renderPView(); });
+  for (const b of $$('[data-fam]', el)) b.onclick = () => { d.fam = b.dataset.fam; save(); renderDsdCard(); renderPView(); };
+  $('[data-tlibin]', el)?.addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; try { const j = JSON.parse(await f.text()), L = j.familias || j; if (!Object.values(L).some(v => v?.c?.tex)) throw 0; S.settings.tlib = L; saveSettings(); toast(`Biblioteca importada: ${Object.keys(L).length} formas`, 'ok'); renderDsdCard(); } catch { toast('Ficheiro de biblioteca inválido', 'bad'); } });
   $('[data-dsdedit]', el)?.addEventListener('click', () => { PV.slot = 'sorA'; PV.mode = 'dsd'; PV.ini = false; PV.dsdEdit = true; pvFull(findings(s)); });
   $('[data-dsdview]', el)?.addEventListener('click', () => { PV.slot = 'sorA'; PV.mode = 'dsd'; PV.ini = false; pvFull(findings(s)); });
 }
 function renderProposta() {
+  if (tlib() && !tlibLoaded()) tlibReady().then(() => { if (S.step === 'proposta' && sess().dsd?.real) renderPView(); });
   const s = sess(), el = $('[data-step=proposta]'), f = s.func;
   el.innerHTML = `<div class="pwrap"><aside class="pview" id="pview" aria-label="Fotos do caso"></aside><div class="pcol"><div id="learnTips"></div><div class="sumchips" id="sumchips"></div><div class="card dsdc" id="dsdCard"></div><div class="fcards" id="fcards"></div></div></div>
     <div class="card"><h2>Funcional <small>não medido em fotografia</small></h2><div class="grid">
@@ -2718,6 +2740,7 @@ async function prepLogo(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 function renderExportar() {
+  if (tlib() && sess().dsd?.real && !tlibLoaded()) tlibReady().then(() => { if (S.step === 'exportar') renderExportar(); });
   const s = sess(), o = S.settings.exp, el = $('[data-step=exportar]');
   const draw = () => {
     const miss = missing(s, o), pages = deckPages(s, o);
@@ -2756,7 +2779,7 @@ async function exportPptx() {
   if (!window.PptxGenJS) { toast('Biblioteca de exportação não carregada — recarregue a página', 'bad'); return; }
   const s = sess(), o = S.settings.exp, btn = $('[data-act=pptx]'); if (btn) { btn.disabled = true; btn.textContent = 'A exportar…'; }
   try {
-    await loadFonts(); const pres = buildPres(s, o);
+    await loadFonts(); await tlibReady(); const pres = buildPres(s, o);
     if (await saveFile(await pres.write({ outputType: 'blob' }), fileBase(s, o) + '.pptx')) toast('PowerPoint exportado', 'ok');
   } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'bad'); }
   if (btn) { btn.disabled = false; btn.textContent = 'Exportar PowerPoint'; }
@@ -2765,7 +2788,7 @@ async function exportPdf() {
   if (!window.jspdf?.jsPDF) { toast('Biblioteca de PDF não carregada — recarregue a página', 'bad'); return; }
   const s = sess(), o = S.settings.exp, btn = $('[data-act=pdf]'); if (btn) { btn.disabled = true; btn.textContent = 'A exportar…'; }
   try {
-    await loadFonts(); const doc = buildPdf(s, o);
+    await loadFonts(); await tlibReady(); const doc = buildPdf(s, o);
     if (await saveFile(await pdfFinal(doc), fileBase(s, o) + '.pdf')) toast('PDF exportado', 'ok');
   } catch (e) { console.error(e); toast('Erro ao exportar: ' + e.message, 'bad'); }
   if (btn) { btn.disabled = false; btn.textContent = 'Exportar PDF'; }
