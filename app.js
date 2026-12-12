@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=70';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=71';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -642,17 +642,17 @@ function dsdModel(s) {
     return (side < 0 ? midX - (C1.x + tgtSide(cur)) : (C2.x - tgtSide(cur)) - midX) + px(d.arch);
   };
   // curva do sorriso: os bordos acompanham o lábio inferior (paralelos), com os limites da proposta nos anteriores
-  // (laterais 0,5–1,5 mm acima dos centrais; cúspide do canino 0–1 mm); posteriores sobem 0,3–0,7 mm por dente a partir do canino
+  // (laterais 0,5–1,5 mm acima dos centrais; cúspide do canino 0–1 mm); posteriores sobem 0,45–0,9 mm por dente a partir do canino (curva do sorriso e perspetiva)
   const lips = dsdLips(s), LC = lips?.length > 12 ? lipCurves(lips) : null, loMid = LC && interpY(LC.lo, midX);
   const arcMm = x => LC ? Math.max(0, (loMid - interpY(LC.lo, x)) * sc.mm) * .9 : null;
-  const up = [0, .75, .5, 1, 1.3, 1.6], lenF = [1, null, 1, .85, .8, .7], teeth = [];
+  const up = [0, .75, .5, 1, 1.3, 1.6], lenF = [1, null, 1, .76, .7, .6], teeth = [];
   for (const side of [-1, 1]) {
     const ww = w.map(px), R = reach(side), front = ww[0] + ww[1] + ww[2], back = ww[3] + ww[4] + ww[5];
     const f = R != null ? clamp((R - front) / back, .6, 1.4) : 1; for (let i = 3; i < 6; i++) ww[i] *= f;
     let x = midX, kR = 0;
     DSD_T.forEach(([a, b, type], i) => {
       const t = side < 0 ? a : b, aj = d.t?.[t] || {}, wi = Math.max(px(1), ww[i] + px(aj.dw || 0)), am = arcMm(x + side * wi / 2);
-      const rise = am == null ? up[i] : i === 0 ? 0 : i === 1 ? clamp(Math.max(.75, am), .5, 1.5) : i === 2 ? (kR = clamp(am, 0, 1)) : kR + clamp(am - kR, (i - 2) * .3, (i - 2) * .7);
+      const rise = am == null ? up[i] : i === 0 ? 0 : i === 1 ? clamp(Math.max(.75, am), .5, 1.5) : i === 2 ? (kR = clamp(am, 0, 1)) : kR + clamp(am - kR, (i - 2) * .45, (i - 2) * .9);
       let yE = edgeY - px(rise), yM = i === 1 ? marginY + px(.75) : i <= 2 ? marginY : yE - px(L1 * lenF[i]);
       yE += px((aj.dy || 0) + (aj.dh || 0)); yM += px(aj.dy || 0);
       const ox = px(aj.dx || 0) * side; // dx positivo = para distal
@@ -667,16 +667,92 @@ function dsdModel(s) {
 const DSD_SHAPE = {
   c: [[.04, .2], [.28, .03], [.6, 0], [.88, .05], [.98, .2], [1, .8], [.97, .94], [.85, 1], [.12, 1], [.02, .97], [0, .85]],
   l: [[0, .22], [.3, .05], [.6, 0], [.88, .08], [1, .28], [1, .72], [.92, .92], [.75, 1], [.18, 1], [.04, .95], [0, .82]],
-  k: [[0, .22], [.25, .05], [.5, 0], [.8, .06], [1, .25], [1, .62], [.75, .86], [.48, 1], [.2, .88], [0, .7]],
-  p: [[0, .25], [.3, .04], [.55, 0], [.85, .06], [1, .3], [1, .66], [.75, .88], [.5, 1], [.25, .88], [0, .66]],
-  m: [[0, .28], [.3, .05], [.6, 0], [.9, .08], [1, .3], [1, .72], [.88, .95], [.72, 1], [.55, .92], [.4, 1], [.18, .95], [0, .72]],
+  k: [[.1, .24], [.26, .06], [.5, 0], [.74, .05], [.9, .2], [.99, .42], [1, .62], [.93, .77], [.77, .88], [.6, .97], [.46, 1], [.33, .96], [.17, .84], [.03, .68], [0, .44]],
+  // pré-molar e molar como se veem de frente (rodados no arco): cúspide vestibular ligeiramente para mesial; no molar,
+  // cúspide mésio-vestibular maior e disto-vestibular mais curta, com o sulco entre as duas
+  p: [[.1, .22], [.28, .05], [.52, 0], [.76, .05], [.92, .22], [1, .46], [.99, .68], [.9, .86], [.72, .96], [.48, 1], [.26, .96], [.09, .86], [.01, .66], [0, .44]],
+  m: [[.1, .22], [.3, .05], [.55, 0], [.78, .06], [.93, .24], [1, .5], [.98, .72], [.9, .88], [.76, .95], [.62, .92], [.53, .88], [.42, .95], [.28, 1], [.13, .95], [.03, .76], [0, .48]],
 };
-function dsdShape(T, fam) { const F = fam && tlib()?.[fam], e = F && (F[T.type] || (T.type === 'p' ? F.k : T.type === 'm' ? (F.p || F.k) : null)); return e?.uv?.length > 5 ? e.uv : DSD_SHAPE[T.type]; }
+// incisivos: forma da biblioteca (A–E); canino, pré-molares e molar: forma anatómica própria, vista de frente e rodada no arco
+function dsdShape(T, fam) { const F = fam && tlib()?.[fam], e = F && (T.type === 'c' || T.type === 'l') && F[T.type]; return e?.uv?.length > 5 ? e.uv : DSD_SHAPE[T.type]; }
 function dsdPath(ctx, T, fam) {
   const pts = dsdShape(T, fam).map(([u, v]) => ({ x: T.x0 + (T.x1 - T.x0) * u, y: T.yM + (T.yE - T.yM) * v })), n = pts.length;
   ctx.beginPath(); const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); let m0 = mid(pts[n - 1], pts[0]); ctx.moveTo(m0.x, m0.y);
   for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n], m1 = mid(a, b); ctx.quadraticCurveTo(a.x, a.y, m1.x, m1.y); }
   ctx.closePath();
+}
+// ---- dentes realistas: relevo da face vestibular + luz, calculados no dispositivo ----
+// Cada dente tem um relevo próprio (convexidade mésio-distal, três planos cérvico-incisais, crista vestibular do canino e
+// dos pré-molares, cúspides e sulco do molar, lóbulos dos incisivos). A normal de cada ponto é rodada pelo ângulo do dente
+// no arco e iluminada por duas luzes frontais (flash duplo): daí os brilhos nas arestas e o escurecer para distal.
+const DSD_YAW = [3, 12, 26, 38, 46, 52], DSD_DARK = [0, .02, .06, .13, .21, .3], TEXC = new Map();
+function dsdRelief(type, u, v) { // profundidade em frações da largura do dente; u mesial→distal, v cervical→incisal
+  const g = (x, c, s) => Math.exp(-(((x - c) / s) ** 2)), ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, md = (2 * u - 1) ** 2;
+  const vert = (v0, a, b) => v < v0 ? -a * (v0 - v) ** 2 : -b * (v - v0) ** 2;
+  switch (type) {
+    case 'c': return -.12 * md - .05 * md * md + vert(.3, 1.1, .16) - .006 * (g(u, .33, .09) + g(u, .67, .09)) * ss(.45, .95, v);
+    case 'l': return -.18 * md - .05 * md * md + vert(.32, 1.1, .2) - .004 * (g(u, .35, .1) + g(u, .65, .1)) * ss(.5, .95, v);
+    case 'k': return -.2 * md + .08 * g(u, .47, .2) * ss(.05, .75, v) + vert(.36, 1.2, .3);
+    case 'p': return -.26 * md + .065 * g(u, .48, .22) * ss(.1, .8, v) + vert(.4, 1.2, .45);
+    default: return -.16 * md + .06 * g(u, .27, .17) * ss(.15, .85, v) + .045 * g(u, .76, .15) * ss(.15, .85, v) - .055 * g(u, .53, .06) * ss(.3, 1, v) + vert(.42, 1.2, .45);
+  }
+}
+const dsdCol = (s, d) => { // cor do corpo do dente: cor da prova + brilho e tom
+  const n = parseInt(shadeHex(s).slice(1), 16); let c = [n >> 16, n >> 8 & 255, n & 255];
+  const mix = (to, k) => { c = c.map((v, i) => v + (to[i] - v) * k); };
+  if (d.lum) mix(d.lum > 0 ? [255, 255, 255] : [58, 42, 34], Math.abs(d.lum) * (d.lum > 0 ? .5 : .3));
+  if (d.warm) mix(d.warm > 0 ? [230, 189, 133] : [217, 230, 247], Math.abs(d.warm) * .25);
+  return c.map(Math.round);
+};
+// tom do esmalte dos incisivos fotografados da forma escolhida (para o canino e os posteriores calculados condizerem)
+const TONEC = new Map();
+function famTone(fam, col) {
+  const F = fam && tlib()?.[fam], ph = F?.c?.tex ? tlibImg(F.c.tex) : null, key = fam + '|' + col.join() + (ph ? 1 : 0); let t = TONEC.get(key); if (t) return t;
+  t = col.map(v => v + (255 - v) * .42);
+  if (ph) { const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(ph, 0, 0, 24, 24); const d = x.getImageData(4, 6, 16, 12).data, s = [0, 0, 0]; let n = 0;
+    for (let k = 0; k < d.length; k += 4) if (d[k + 3] > 200) { s[0] += d[k]; s[1] += d[k + 1]; s[2] += d[k + 2]; n++; }
+    if (n > 20) t = s.map((v, j) => v / n + (col[j] - v / n) * .22); }
+  t = t.map(Math.round); TONEC.set(key, t); return t;
+}
+function dsdTex(type, i, fam, col, ar) {
+  const Wt = 128, Ht = clamp(Math.round(Wt * Math.round(ar * 20) / 20), 50, 460), p = 4, W = Wt + 2 * p, H = Ht + 2 * p;
+  const F = fam && tlib()?.[fam], ph = (type === 'c' || type === 'l') && F?.[type]?.tex ? tlibImg(F[type].tex) : null, tone = famTone(fam, col); // fotografia real da forma (incisivos e canino; pré-molar quando existe)
+  const key = [type, i, fam, col.join(), Ht, tlib() ? 1 : 0, ph ? 1 : 0, tone.join()].join('|'); let R = TEXC.get(key); if (R) return R;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true });
+  dsdPath(x, { type, x0: p, x1: p + Wt, yM: p, yE: p + Ht }, fam); x.fillStyle = '#fff'; x.fill();
+  let P = null; if (ph) { const c2 = document.createElement('canvas'); c2.width = W; c2.height = H; const x2 = c2.getContext('2d', { willReadFrequently: true }); x2.drawImage(ph, p, p, Wt, Ht); P = x2.getImageData(0, 0, W, H).data; }
+  const im = x.getImageData(0, 0, W, H), A = im.data, N = W * H, D = new Float32Array(N), Z = new Float32Array(N), Z2 = new Float32Array(N);
+  // distância ao contorno (por dentro), por varrimento em dois sentidos
+  for (let k = 0; k < N; k++) D[k] = A[k * 4 + 3] > 127 ? 1e6 : 0;
+  for (let y = 1; y < H; y++) for (let q = 1; q < W - 1; q++) { const k = y * W + q; if (D[k]) D[k] = Math.min(D[k], D[k - 1] + 1, D[k - W] + 1, D[k - W - 1] + 1.414, D[k - W + 1] + 1.414); }
+  for (let y = H - 2; y >= 0; y--) for (let q = W - 2; q > 0; q--) { const k = y * W + q; if (D[k]) D[k] = Math.min(D[k], D[k + 1] + 1, D[k + W] + 1, D[k + W + 1] + 1.414, D[k + W - 1] + 1.414); }
+  const ant = type === 'c' || type === 'l', Rr = Wt * (ant ? .16 : .2), eK = ant ? .5 : .62;
+  for (let y = 0; y < H; y++) for (let q = 0; q < W; q++) { const k = y * W + q, t = 1 - Math.min(D[k], Rr) / Rr; Z[k] = Rr * eK * Math.sqrt(1 - t * t) + Wt * dsdRelief(type, (q - p) / Wt, (y - p) / Ht); }
+  for (let n = 0; n < 5; n++) { // suaviza o relevo
+    for (let y = 1; y < H - 1; y++) for (let q = 1; q < W - 1; q++) { const k = y * W + q; Z2[k] = (Z[k] * 2 + Z[k - 1] + Z[k + 1] + Z[k - W] + Z[k + W]) / 6; }
+    for (let y = 1; y < H - 1; y++) for (let q = 1; q < W - 1; q++) { const k = y * W + q; Z[k] = Z2[k]; }
+  }
+  const yaw = DSD_YAW[i] * Math.PI / 180, cy = Math.cos(yaw), sy = Math.sin(yaw), dk = 1 - DSD_DARK[i];
+  const Ls = [[-.42, -.22, 1], [.42, -.22, 1]].map(v => { const l = Math.hypot(...v); return v.map(e => e / l); }), Hs = Ls.map(([a, b, c]) => { const l = Math.hypot(a, b, c + 1); return [a / l, b / l, (c + 1) / l]; });
+  const wrap = .35, nrm = (Ls[0][2] + wrap) / (1 + wrap), ss = (a, b, t) => { t = clamp((t - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  for (let y = 1; y < H - 1; y++) for (let q = 1; q < W - 1; q++) {
+    const k = y * W + q, o = k * 4; if (!(P ? P[o + 3] : A[o + 3])) { A[o + 3] = 0; continue; }
+    let nx = -(Z[k + 1] - Z[k - 1]) / 2, ny = -(Z[k + W] - Z[k - W]) / 2, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const rx0 = nx, rz0 = nz, rx = nx * cy + nz * sy, rz = -nx * sy + nz * cy; nx = rx; nz = rz; // roda para distal (o arco afasta-se da câmara)
+    let dif = 0, spec = 0, dif0 = 0;
+    if (P) for (let j = 0; j < 2; j++) { const L = Ls[j]; dif0 += Math.max(0, (rx0 * L[0] + ny * L[1] + rz0 * L[2] + wrap) / (1 + wrap)) / nrm / 2; }
+    for (let j = 0; j < 2; j++) { const L = Ls[j], Hh = Hs[j]; dif += Math.max(0, (nx * L[0] + ny * L[1] + nz * L[2] + wrap) / (1 + wrap)) / nrm / 2; if (nz > 0) spec += Math.exp(-(((nx - Hh[0]) / .09) ** 2 + ((ny - Hh[1]) / .1) ** 2)) + 1.6 * Math.exp(-(((nx - Hh[0]) / .03) ** 2 + ((ny - Hh[1]) / .06) ** 2)); }
+    const u = (q - p) / Wt, v = (y - p) / Ht, ao = .8 + .2 * ss(0, Wt * .16, D[k]);
+    const lit = Math.min(1.06, (.5 + .5 * dif) * ao) * dk, cerv = ss(.55, 0, v) * .5, inc = ant ? ss(.8, 1, v) * .2 : type === 'k' ? ss(.85, 1, v) * .08 : 0, sp = spec * (ant ? .16 : .12) * dk;
+    if (P) { // fotografia real: mantém o esmalte fotografado e acrescenta só o efeito da rotação no arco (mais luz na vertente mesial, sombra para distal)
+      const rr = clamp((.5 + .5 * dif) / (.5 + .5 * dif0), .55, 1.12) * dk;
+      for (let ch = 0; ch < 3; ch++) { const b = P[o + ch] + (col[ch] - P[o + ch]) * .22, sh = [74, 56, 52][ch]; A[o + ch] = clamp(sh + (b - sh) * rr, 0, 255); } A[o + 3] = P[o + 3]; continue; }
+    const nzv = (((q * 73856093) ^ (y * 19349663)) >>> 0) % 5 - 2; // grão fino, para não parecer plástico
+    // esmalte: mais claro do que a cor do corpo (que aparece no terço cervical); bordo incisal translúcido; a sombra puxa para o tom quente da boca
+    for (let ch = 0; ch < 3; ch++) { let b = tone[ch] * (1 - cerv * [0, .05, .14][ch]); b += ([176, 190, 206][ch] - b) * inc; const sh = [74, 56, 52][ch]; A[o + ch] = clamp(sh + (b - sh) * lit + 255 * sp + nzv, 0, 255); }
+  }
+  x.putImageData(im, 0, 0);
+  R = { c, Wt, Ht, p }; if (TEXC.size > 80) TEXC.clear(); TEXC.set(key, R); return R;
 }
 // cores aproximadas da escala VITA clássica (corpo do dente)
 const VITA_HEX = { BL1: '#f9f7f1', BL2: '#f7f3ea', BL3: '#f5efe3', BL4: '#f2ead9', A1: '#f2e7d2', A2: '#eedcbf', A3: '#e8d1ad', 'A3.5': '#e2c79f', A4: '#d9b98c', B1: '#f4ecdb', B2: '#efe0c3', B3: '#e8d2a8', B4: '#e2c898', C1: '#e7ddc9', C2: '#e0d2b8', C3: '#d8c6a7', C4: '#cbb592', D2: '#e9dcc6', D3: '#e3d2b8', D4: '#ddc9a8' };
@@ -736,28 +812,14 @@ function drawDsd(ctx, s, lw, sel = null) {
     const base = shadeHex(s), fam = FAM;
     // fundo entre dentes: sombra interproximal (cor do dente escurecida), para não aparecerem buracos pretos entre coroas
     for (const T of M.teeth) { const a = Math.min(T.x0, T.x1), b = Math.max(T.x0, T.x1), w = b - a; const g = ctx.createLinearGradient(0, T.yM, 0, T.yE); g.addColorStop(0, mixHex(base, .6, [120, 60, 55])); g.addColorStop(1, mixHex(base, .72, [40, 25, 25])); ctx.fillStyle = g; ctx.fillRect(a - w * .06, T.yM + (T.yE - T.yM) * .2, w * 1.12, (T.yE - T.yM) * .5); }
-    for (const T of M.teeth) {
-      const i = DSD_T.findIndex(r => r[0] === T.t || r[1] === T.t), dark = [0, .02, .05, .1, .16, .24][i] || 0, dist = [.06, .12, .22, .26, .3, .34][i] || .2;
-      const tex = fam && tlibTex(fam, T.type);
-      if (tex) { // textura real, esticada para a largura e o comprimento planeados; cor da prova; luz frontal: mais escuro para distal e nos posteriores
-        const tc = document.createElement('canvas'); tc.width = tex.naturalWidth; tc.height = tex.naturalHeight; const x = tc.getContext('2d'), W = tc.width, H = tc.height;
-        x.drawImage(tex, 0, 0); x.globalCompositeOperation = 'source-atop';
-        x.globalAlpha = .22; x.fillStyle = base; x.fillRect(0, 0, W, H);
-        if (d.lum) { x.globalAlpha = Math.abs(d.lum) * (d.lum > 0 ? .4 : .3); x.fillStyle = d.lum > 0 ? '#ffffff' : '#3a2a22'; x.fillRect(0, 0, W, H); }
-        if (d.warm) { x.globalAlpha = Math.abs(d.warm) * .25; x.fillStyle = d.warm > 0 ? '#e6bd85' : '#d9e6f7'; x.fillRect(0, 0, W, H); }
-        x.globalAlpha = 1; const hg = x.createLinearGradient(0, 0, W, 0); hg.addColorStop(0, 'rgba(255,255,255,.06)'); hg.addColorStop(.45, 'rgba(255,255,255,0)'); hg.addColorStop(1, `rgba(45,28,22,${dist})`); x.fillStyle = hg; x.fillRect(0, 0, W, H);
-        const vg = x.createLinearGradient(0, 0, 0, H); vg.addColorStop(0, 'rgba(150,95,60,.10)'); vg.addColorStop(.3, 'rgba(0,0,0,0)'); vg.addColorStop(.86, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(120,140,170,.16)'); x.fillStyle = vg; x.fillRect(0, 0, W, H);
-        if (dark) { x.globalAlpha = dark; x.fillStyle = '#2a1a14'; x.fillRect(0, 0, W, H); }
-        const w = Math.abs(T.x1 - T.x0), ov = w * .05; ctx.save(); ctx.translate(T.x0, 0); if (T.x1 < T.x0) ctx.scale(-1, 1); ctx.drawImage(tc, -ov, T.yM, w + 2 * ov, T.yE - T.yM); ctx.restore();
-        continue;
-      }
-      dsdPath(ctx, T, fam); ctx.save(); ctx.clip();
-      const g = ctx.createLinearGradient(0, T.yM, 0, T.yE); g.addColorStop(0, mixHex(base, .12 + dark, [190, 140, 70])); g.addColorStop(.35, mixHex(base, dark)); g.addColorStop(.82, mixHex(base, dark + .04, [210, 220, 230])); g.addColorStop(1, mixHex(base, .35 + dark, [150, 165, 185]));
-      ctx.fillStyle = g; ctx.fillRect(Math.min(T.x0, T.x1) - 5, T.yM - 5, Math.abs(T.x1 - T.x0) + 10, T.yE - T.yM + 10);
-      const w = Math.abs(T.x1 - T.x0), cx = (T.x0 + T.x1) / 2, hx = ctx.createLinearGradient(Math.min(T.x0, T.x1), 0, Math.max(T.x0, T.x1), 0);
-      hx.addColorStop(0, 'rgba(60,40,30,.28)'); hx.addColorStop(.18, 'rgba(60,40,30,0)'); hx.addColorStop(.45, 'rgba(255,255,255,.22)'); hx.addColorStop(.55, 'rgba(255,255,255,.22)'); hx.addColorStop(.82, 'rgba(60,40,30,0)'); hx.addColorStop(1, 'rgba(60,40,30,.32)');
-      ctx.fillStyle = hx; ctx.fillRect(cx - w, T.yM - 5, 2 * w, T.yE - T.yM + 10); ctx.restore();
-      dsdPath(ctx, T, fam); ctx.strokeStyle = "rgba(70,45,35,.35)"; ctx.lineWidth = lw * .45; ctx.stroke();
+    // de trás para a frente (molar → central): o dente da frente tapa a parte mesial do de trás e faz-lhe sombra
+    const col = dsdCol(s, d);
+    for (const T of [...M.teeth].sort((p, q) => Math.abs(q.x0 - M.midX) - Math.abs(p.x0 - M.midX))) {
+      const i = DSD_T.findIndex(r => r[0] === T.t || r[1] === T.t), w = Math.abs(T.x1 - T.x0), h = T.yE - T.yM, sg = T.x1 < T.x0 ? -1 : 1;
+      const tx = dsdTex(T.type, i, fam, col, h / w), ovM = w * [.015, .05, .1, .14, .16, .18][i], ovD = w * .03, kx = (w + ovM + ovD) / tx.Wt, ky = h / tx.Ht;
+      ctx.save(); ctx.translate(T.x0, 0); ctx.scale(sg, 1);
+      const sh = ctx.createLinearGradient(w * .9, 0, w * 1.3, 0); sh.addColorStop(0, 'rgba(20,8,8,.38)'); sh.addColorStop(1, 'rgba(20,8,8,0)'); ctx.fillStyle = sh; ctx.fillRect(w * .9, T.yM + h * .12, w * .4, h * .8);
+      ctx.drawImage(tx.c, -ovM - tx.p * kx, T.yM - tx.p * ky, tx.c.width * kx, tx.c.height * ky); ctx.restore();
     }
     // sombra do lábio sobre os dentes e nos cantos da boca (a luz vem de frente; o lábio projeta sombra para dentro)
     ctx.save(); /* o traço fica fora da boca (cortado); só a sombra cai para dentro */ ctx.translate(0, -Hc); ctx.beginPath(); M.lips.slice(0, 11).forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.shadowOffsetY = Hc * ctx.getTransform().d; ctx.shadowColor = 'rgba(25,8,8,.55)'; ctx.shadowBlur = Math.max(4, Hc * .25 * ctx.getTransform().d); ctx.lineWidth = Math.max(2, Hc * .08); ctx.strokeStyle = '#000'; ctx.stroke(); ctx.restore();
@@ -776,11 +838,11 @@ function drawDsd(ctx, s, lw, sel = null) {
 }
 // Biblioteca de dentes (texturas reais recortadas de fotografias; importada pelo utilizador e guardada só neste dispositivo):
 // { famílias: { A: { c|l|k|p: { tex: dataURL (mesial à esquerda), ar, uv } } } }
-const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=70';
+const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=71';
 function tlibImg(url) { let im = TLIB_IMG.get(url); if (!im) { im = new Image(); im.onload = () => { if (S.step === 'proposta') { renderPView(); } }; im.src = url; TLIB_IMG.set(url, im); } return im.complete && im.naturalWidth ? im : null; }
 // biblioteca incluída na app (lib/dentes.json) + formas importadas pelo utilizador (S.settings.tlib)
 let TLIB_BUILTIN = null;
-fetch('lib/dentes.json?v=70').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
+fetch('lib/dentes.json?v=71').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
 const tlib = () => (TLIB_BUILTIN || S.settings.tlib) ? { ...(TLIB_BUILTIN || {}), ...(S.settings.tlib || {}) } : null;
 const tlibLoaded = () => [GUM_TEX].concat(Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).every(u => TLIB_IMG.get(u)?.complete);
 // carrega todas as texturas (antes de exportar e ao entrar na Proposta)
@@ -2991,4 +3053,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, dsdModel, dsdPair, dentalAuto, LIP_IN, cmpCanvas, iniSess, addIni, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, dsdModel, dsdTex, dsdPair, dentalAuto, LIP_IN, cmpCanvas, iniSess, addIni, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
