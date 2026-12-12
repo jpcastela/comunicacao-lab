@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=71';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=72';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -673,8 +673,11 @@ const DSD_SHAPE = {
   p: [[.1, .22], [.28, .05], [.52, 0], [.76, .05], [.92, .22], [1, .46], [.99, .68], [.9, .86], [.72, .96], [.48, 1], [.26, .96], [.09, .86], [.01, .66], [0, .44]],
   m: [[.1, .22], [.3, .05], [.55, 0], [.78, .06], [.93, .24], [1, .5], [.98, .72], [.9, .88], [.76, .95], [.62, .92], [.53, .88], [.42, .95], [.28, 1], [.13, .95], [.03, .76], [0, .48]],
 };
-// incisivos: forma da biblioteca (A–E); canino, pré-molares e molar: forma anatómica própria, vista de frente e rodada no arco
-function dsdShape(T, fam) { const F = fam && tlib()?.[fam], e = F && (T.type === 'c' || T.type === 'l') && F[T.type]; return e?.uv?.length > 5 ? e.uv : DSD_SHAPE[T.type]; }
+// incisivos: forma da biblioteca (A–E); canino, pré-molares e molar: recortes reais de fotografias intraorais frontais
+// (contorno visível de frente, já com a rotação no arco); sem recorte, forma anatómica calculada
+// (i = posição no arco: 4 = segundo pré-molar, que tem recorte próprio «p2»)
+const libEnt = (fam, type, i) => { const F = fam && tlib()?.[fam]; if (!F) return null; const e = type === 'p' && i === 4 ? (F.p2 || F.p) : F[type]; return e && (type === 'c' || type === 'l' || e.real) ? e : null; };
+function dsdShape(T, fam) { const e = libEnt(fam, T.type, T.t?.[1] === '5' ? 4 : 3); return e?.uv?.length > 5 ? e.uv : DSD_SHAPE[T.type]; }
 function dsdPath(ctx, T, fam) {
   const pts = dsdShape(T, fam).map(([u, v]) => ({ x: T.x0 + (T.x1 - T.x0) * u, y: T.yM + (T.yE - T.yM) * v })), n = pts.length;
   ctx.beginPath(); const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); let m0 = mid(pts[n - 1], pts[0]); ctx.moveTo(m0.x, m0.y);
@@ -708,33 +711,43 @@ const dsdCol = (s, d) => { // cor do corpo do dente: cor da prova + brilho e tom
 const TONEC = new Map();
 function famTone(fam, col) {
   const F = fam && tlib()?.[fam], ph = F?.c?.tex ? tlibImg(F.c.tex) : null, key = fam + '|' + col.join() + (ph ? 1 : 0); let t = TONEC.get(key); if (t) return t;
-  t = col.map(v => v + (255 - v) * .42);
+  t = col.map(v => v + (255 - v) * .42); let raw = null;
   if (ph) { const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(ph, 0, 0, 24, 24); const d = x.getImageData(4, 6, 16, 12).data, s = [0, 0, 0]; let n = 0;
     for (let k = 0; k < d.length; k += 4) if (d[k + 3] > 200) { s[0] += d[k]; s[1] += d[k + 1]; s[2] += d[k + 2]; n++; }
-    if (n > 20) t = s.map((v, j) => v / n + (col[j] - v / n) * .22); }
-  t = t.map(Math.round); TONEC.set(key, t); return t;
+    if (n > 20) { raw = s.map(v => v / n); t = raw.map((v, j) => v + (col[j] - v) * .22); } }
+  t = t.map(Math.round); t.raw = raw; TONEC.set(key, t); return t;
 }
 function dsdTex(type, i, fam, col, ar) {
-  const Wt = 128, Ht = clamp(Math.round(Wt * Math.round(ar * 20) / 20), 50, 460), p = 4, W = Wt + 2 * p, H = Ht + 2 * p;
-  const F = fam && tlib()?.[fam], ph = (type === 'c' || type === 'l') && F?.[type]?.tex ? tlibImg(F[type].tex) : null, tone = famTone(fam, col); // fotografia real da forma (incisivos e canino; pré-molar quando existe)
+  const Wt = 128, Ht = clamp(Math.round(Wt * Math.round(ar * 20) / 20), 50, 460), p = 4;
+  // fotografia real do dente: incisivos (formas A–E) e, de canino a molar, os recortes tal como se veem de frente no arco
+  const e = libEnt(fam, type, i), ph = e?.tex ? tlibImg(e.tex) : null, post = !!(ph && e.real), extPx = post ? Wt * (e.ext || 0) / (1 - (e.ext || 0)) : 0, tone = famTone(fam, col);
+  const pl = p + Math.ceil(extPx), W = Wt + pl + p, H = Ht + 2 * p;
   const key = [type, i, fam, col.join(), Ht, tlib() ? 1 : 0, ph ? 1 : 0, tone.join()].join('|'); let R = TEXC.get(key); if (R) return R;
   const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true });
-  dsdPath(x, { type, x0: p, x1: p + Wt, yM: p, yE: p + Ht }, fam); x.fillStyle = '#fff'; x.fill();
-  let P = null; if (ph) { const c2 = document.createElement('canvas'); c2.width = W; c2.height = H; const x2 = c2.getContext('2d', { willReadFrequently: true }); x2.drawImage(ph, p, p, Wt, Ht); P = x2.getImageData(0, 0, W, H).data; }
+  dsdPath(x, { type, t: i === 4 ? '15' : '14', x0: pl, x1: pl + Wt, yM: p, yE: p + Ht }, fam); x.fillStyle = '#fff'; x.fill();
+  let P = null; if (ph) { const c2 = document.createElement('canvas'); c2.width = W; c2.height = H; const x2 = c2.getContext('2d', { willReadFrequently: true }); x2.imageSmoothingQuality = 'high'; x2.drawImage(ph, pl - extPx, p, Wt + extPx, Ht); P = x2.getImageData(0, 0, W, H).data; }
   const im = x.getImageData(0, 0, W, H), A = im.data, N = W * H, D = new Float32Array(N), Z = new Float32Array(N), Z2 = new Float32Array(N);
+  const yaw = DSD_YAW[i] * Math.PI / 180, cy = Math.cos(yaw), sy = Math.sin(yaw), dk = 1 - DSD_DARK[i], SH = [74, 56, 52];
+  if (post) { // recorte real: a perspetiva e o relevo já vêm na fotografia; só se acerta o tom pelo dos incisivos e se escurece para trás
+    const m = [0, 0, 0]; let n = 0; for (let o = 0; o < N * 4; o += 4) if (P[o + 3] > 200) { m[0] += P[o]; m[1] += P[o + 1]; m[2] += P[o + 2]; n++; }
+    const f = m.map((v, j) => clamp((tone.raw?.[j] || v / n) / (v / n), .8, 1.3)), mean = m.map((v, j) => v / n * f[j]);
+    for (let o = 0; o < N * 4; o += 4) { if (!P[o + 3]) { A[o + 3] = 0; continue; }
+      for (let ch = 0; ch < 3; ch++) { let b = mean[ch] + (P[o + ch] * f[ch] - mean[ch]) * 1.15; b += (col[ch] - b) * .22; A[o + ch] = clamp(SH[ch] + (b - SH[ch]) * dk, 0, 255); } A[o + 3] = P[o + 3]; }
+    x.putImageData(im, 0, 0); R = { c, Wt, Ht, p, pl, post }; if (TEXC.size > 80) TEXC.clear(); TEXC.set(key, R); return R;
+  }
   // distância ao contorno (por dentro), por varrimento em dois sentidos
   for (let k = 0; k < N; k++) D[k] = A[k * 4 + 3] > 127 ? 1e6 : 0;
   for (let y = 1; y < H; y++) for (let q = 1; q < W - 1; q++) { const k = y * W + q; if (D[k]) D[k] = Math.min(D[k], D[k - 1] + 1, D[k - W] + 1, D[k - W - 1] + 1.414, D[k - W + 1] + 1.414); }
   for (let y = H - 2; y >= 0; y--) for (let q = W - 2; q > 0; q--) { const k = y * W + q; if (D[k]) D[k] = Math.min(D[k], D[k + 1] + 1, D[k + W] + 1, D[k + W + 1] + 1.414, D[k + W - 1] + 1.414); }
   const ant = type === 'c' || type === 'l', Rr = Wt * (ant ? .16 : .2), eK = ant ? .5 : .62;
-  for (let y = 0; y < H; y++) for (let q = 0; q < W; q++) { const k = y * W + q, t = 1 - Math.min(D[k], Rr) / Rr; Z[k] = Rr * eK * Math.sqrt(1 - t * t) + Wt * dsdRelief(type, (q - p) / Wt, (y - p) / Ht); }
+  for (let y = 0; y < H; y++) for (let q = 0; q < W; q++) { const k = y * W + q, t = 1 - Math.min(D[k], Rr) / Rr; Z[k] = Rr * eK * Math.sqrt(1 - t * t) + Wt * dsdRelief(type, (q - pl) / Wt, (y - p) / Ht); }
   for (let n = 0; n < 5; n++) { // suaviza o relevo
     for (let y = 1; y < H - 1; y++) for (let q = 1; q < W - 1; q++) { const k = y * W + q; Z2[k] = (Z[k] * 2 + Z[k - 1] + Z[k + 1] + Z[k - W] + Z[k + W]) / 6; }
     for (let y = 1; y < H - 1; y++) for (let q = 1; q < W - 1; q++) { const k = y * W + q; Z[k] = Z2[k]; }
   }
-  const yaw = DSD_YAW[i] * Math.PI / 180, cy = Math.cos(yaw), sy = Math.sin(yaw), dk = 1 - DSD_DARK[i];
   const Ls = [[-.42, -.22, 1], [.42, -.22, 1]].map(v => { const l = Math.hypot(...v); return v.map(e => e / l); }), Hs = Ls.map(([a, b, c]) => { const l = Math.hypot(a, b, c + 1); return [a / l, b / l, (c + 1) / l]; });
   const wrap = .35, nrm = (Ls[0][2] + wrap) / (1 + wrap), ss = (a, b, t) => { t = clamp((t - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  let pm = null; if (P) { pm = [0, 0, 0]; let n = 0; for (let o = 0; o < N * 4; o += 4) if (P[o + 3] > 200) { pm[0] += P[o]; pm[1] += P[o + 1]; pm[2] += P[o + 2]; n++; } pm = pm.map(v => v / (n || 1)); }
   for (let y = 1; y < H - 1; y++) for (let q = 1; q < W - 1; q++) {
     const k = y * W + q, o = k * 4; if (!(P ? P[o + 3] : A[o + 3])) { A[o + 3] = 0; continue; }
     let nx = -(Z[k + 1] - Z[k - 1]) / 2, ny = -(Z[k + W] - Z[k - W]) / 2, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
@@ -742,17 +755,16 @@ function dsdTex(type, i, fam, col, ar) {
     let dif = 0, spec = 0, dif0 = 0;
     if (P) for (let j = 0; j < 2; j++) { const L = Ls[j]; dif0 += Math.max(0, (rx0 * L[0] + ny * L[1] + rz0 * L[2] + wrap) / (1 + wrap)) / nrm / 2; }
     for (let j = 0; j < 2; j++) { const L = Ls[j], Hh = Hs[j]; dif += Math.max(0, (nx * L[0] + ny * L[1] + nz * L[2] + wrap) / (1 + wrap)) / nrm / 2; if (nz > 0) spec += Math.exp(-(((nx - Hh[0]) / .09) ** 2 + ((ny - Hh[1]) / .1) ** 2)) + 1.6 * Math.exp(-(((nx - Hh[0]) / .03) ** 2 + ((ny - Hh[1]) / .06) ** 2)); }
-    const u = (q - p) / Wt, v = (y - p) / Ht, ao = .8 + .2 * ss(0, Wt * .16, D[k]);
+    const u = (q - pl) / Wt, v = (y - p) / Ht, ao = .8 + .2 * ss(0, Wt * .16, D[k]);
+    if (P) { // incisivo fotografado: mantém o esmalte real, com um pouco mais de volume (contraste e sombra junto ao contorno) e o efeito da rotação no arco
+      const rr = clamp((.5 + .5 * dif) / (.5 + .5 * dif0), .55, 1.12) * dk * (.86 + .14 * ss(0, Wt * .12, D[k]));
+      for (let ch = 0; ch < 3; ch++) { let b = pm[ch] + (P[o + ch] - pm[ch]) * 1.15; b += (col[ch] - b) * .22; A[o + ch] = clamp(SH[ch] + (b - SH[ch]) * rr, 0, 255); } A[o + 3] = P[o + 3]; continue; }
     const lit = Math.min(1.06, (.5 + .5 * dif) * ao) * dk, cerv = ss(.55, 0, v) * .5, inc = ant ? ss(.8, 1, v) * .2 : type === 'k' ? ss(.85, 1, v) * .08 : 0, sp = spec * (ant ? .16 : .12) * dk;
-    if (P) { // fotografia real: mantém o esmalte fotografado e acrescenta só o efeito da rotação no arco (mais luz na vertente mesial, sombra para distal)
-      const rr = clamp((.5 + .5 * dif) / (.5 + .5 * dif0), .55, 1.12) * dk;
-      for (let ch = 0; ch < 3; ch++) { const b = P[o + ch] + (col[ch] - P[o + ch]) * .22, sh = [74, 56, 52][ch]; A[o + ch] = clamp(sh + (b - sh) * rr, 0, 255); } A[o + 3] = P[o + 3]; continue; }
     const nzv = (((q * 73856093) ^ (y * 19349663)) >>> 0) % 5 - 2; // grão fino, para não parecer plástico
-    // esmalte: mais claro do que a cor do corpo (que aparece no terço cervical); bordo incisal translúcido; a sombra puxa para o tom quente da boca
-    for (let ch = 0; ch < 3; ch++) { let b = tone[ch] * (1 - cerv * [0, .05, .14][ch]); b += ([176, 190, 206][ch] - b) * inc; const sh = [74, 56, 52][ch]; A[o + ch] = clamp(sh + (b - sh) * lit + 255 * sp + nzv, 0, 255); }
+    for (let ch = 0; ch < 3; ch++) { let b = tone[ch] * (1 - cerv * [0, .05, .14][ch]); b += ([176, 190, 206][ch] - b) * inc; A[o + ch] = clamp(SH[ch] + (b - SH[ch]) * lit + 255 * sp + nzv, 0, 255); }
   }
   x.putImageData(im, 0, 0);
-  R = { c, Wt, Ht, p }; if (TEXC.size > 80) TEXC.clear(); TEXC.set(key, R); return R;
+  R = { c, Wt, Ht, p, pl, post }; if (TEXC.size > 80) TEXC.clear(); TEXC.set(key, R); return R;
 }
 // cores aproximadas da escala VITA clássica (corpo do dente)
 const VITA_HEX = { BL1: '#f9f7f1', BL2: '#f7f3ea', BL3: '#f5efe3', BL4: '#f2ead9', A1: '#f2e7d2', A2: '#eedcbf', A3: '#e8d1ad', 'A3.5': '#e2c79f', A4: '#d9b98c', B1: '#f4ecdb', B2: '#efe0c3', B3: '#e8d2a8', B4: '#e2c898', C1: '#e7ddc9', C2: '#e0d2b8', C3: '#d8c6a7', C4: '#cbb592', D2: '#e9dcc6', D3: '#e3d2b8', D4: '#ddc9a8' };
@@ -816,10 +828,10 @@ function drawDsd(ctx, s, lw, sel = null) {
     const col = dsdCol(s, d);
     for (const T of [...M.teeth].sort((p, q) => Math.abs(q.x0 - M.midX) - Math.abs(p.x0 - M.midX))) {
       const i = DSD_T.findIndex(r => r[0] === T.t || r[1] === T.t), w = Math.abs(T.x1 - T.x0), h = T.yE - T.yM, sg = T.x1 < T.x0 ? -1 : 1;
-      const tx = dsdTex(T.type, i, fam, col, h / w), ovM = w * [.015, .05, .1, .14, .16, .18][i], ovD = w * .03, kx = (w + ovM + ovD) / tx.Wt, ky = h / tx.Ht;
+      const tx = dsdTex(T.type, i, fam, col, h / w), ovM = tx.post ? 0 : w * [.015, .05, .1, .14, .16, .18][i], ovD = tx.post ? 0 : w * .03, kx = (w + ovM + ovD) / tx.Wt, ky = h / tx.Ht;
       ctx.save(); ctx.translate(T.x0, 0); ctx.scale(sg, 1);
       const sh = ctx.createLinearGradient(w * .9, 0, w * 1.3, 0); sh.addColorStop(0, 'rgba(20,8,8,.38)'); sh.addColorStop(1, 'rgba(20,8,8,0)'); ctx.fillStyle = sh; ctx.fillRect(w * .9, T.yM + h * .12, w * .4, h * .8);
-      ctx.drawImage(tx.c, -ovM - tx.p * kx, T.yM - tx.p * ky, tx.c.width * kx, tx.c.height * ky); ctx.restore();
+      ctx.drawImage(tx.c, -ovM - tx.pl * kx, T.yM - tx.p * ky, tx.c.width * kx, tx.c.height * ky); ctx.restore();
     }
     // sombra do lábio sobre os dentes e nos cantos da boca (a luz vem de frente; o lábio projeta sombra para dentro)
     ctx.save(); /* o traço fica fora da boca (cortado); só a sombra cai para dentro */ ctx.translate(0, -Hc); ctx.beginPath(); M.lips.slice(0, 11).forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.shadowOffsetY = Hc * ctx.getTransform().d; ctx.shadowColor = 'rgba(25,8,8,.55)'; ctx.shadowBlur = Math.max(4, Hc * .25 * ctx.getTransform().d); ctx.lineWidth = Math.max(2, Hc * .08); ctx.strokeStyle = '#000'; ctx.stroke(); ctx.restore();
@@ -838,11 +850,11 @@ function drawDsd(ctx, s, lw, sel = null) {
 }
 // Biblioteca de dentes (texturas reais recortadas de fotografias; importada pelo utilizador e guardada só neste dispositivo):
 // { famílias: { A: { c|l|k|p: { tex: dataURL (mesial à esquerda), ar, uv } } } }
-const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=71';
+const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=72';
 function tlibImg(url) { let im = TLIB_IMG.get(url); if (!im) { im = new Image(); im.onload = () => { if (S.step === 'proposta') { renderPView(); } }; im.src = url; TLIB_IMG.set(url, im); } return im.complete && im.naturalWidth ? im : null; }
 // biblioteca incluída na app (lib/dentes.json) + formas importadas pelo utilizador (S.settings.tlib)
 let TLIB_BUILTIN = null;
-fetch('lib/dentes.json?v=71').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
+fetch('lib/dentes.json?v=72').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
 const tlib = () => (TLIB_BUILTIN || S.settings.tlib) ? { ...(TLIB_BUILTIN || {}), ...(S.settings.tlib || {}) } : null;
 const tlibLoaded = () => [GUM_TEX].concat(Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).every(u => TLIB_IMG.get(u)?.complete);
 // carrega todas as texturas (antes de exportar e ao entrar na Proposta)
