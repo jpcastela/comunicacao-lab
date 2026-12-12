@@ -1,6 +1,6 @@
 // Guarda a app em cache para funcionar sem internet; procura sempre a versão mais recente quando há ligação.
-const CACHE = 'lab-v74';
-const CORE = ['./', 'index.html', 'app.js?v=75', 'guide.js?v=75', 'lib/dentes.json?v=75', 'lib/gengiva.webp?v=75', 'lib/arco1.webp?v=75', 'app.css?v=75', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+const CACHE = 'lab-v75';
+const CORE = ['./', 'index.html', 'app.js?v=76', 'guide.js?v=76', 'lib/dentes.json?v=76', 'lib/gengiva.webp?v=76', 'lib/arco1.webp?v=76', 'app.css?v=76', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'vendor/pptxgen.bundle.js', 'vendor/fonts/PlusJakartaSans_400Regular.ttf', 'vendor/fonts/PlusJakartaSans_700Bold.ttf', 'vendor/fonts/PlusJakartaSans_800ExtraBold.ttf', 'vendor/jspdf.umd.min.js', 'vendor/pdf-lib.min.js', 'vendor/vision_bundle.js', 'vendor/face_landmarker.task',
   'vendor/wasm/vision_wasm_internal.js', 'vendor/wasm/vision_wasm_internal.wasm',
   'vendor/wasm/vision_wasm_nosimd_internal.js', 'vendor/wasm/vision_wasm_nosimd_internal.wasm'];

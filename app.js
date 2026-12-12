@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=75';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=76';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -794,12 +794,28 @@ function dsdErase(ctx, M) {
   const drop = (M.oldEdge ? 0 : Math.max(0, (M.siY ?? M.edgeY) - M.edgeY)) + .6 / M.sc.mm; // o bordo atual pode estar abaixo do novo
   const gL = Math.min(...byX.flatMap(T => [T.x0, T.x1])), gR = Math.max(...byX.flatMap(T => [T.x0, T.x1]));
   const gumY = x => { const T = byX.find(T => x >= Math.min(T.x0, T.x1) && x <= Math.max(T.x0, T.x1)); if (!T) return null; const u = Math.abs(x - T.x0) / (Math.abs(T.x1 - T.x0) || 1); return T.yM + (T.yE - T.yM) * .38 * (1 - Math.sin(Math.PI * u)); };
-  const colY = [], colG = [], colE = []; for (let c = 0; c < W; c++) { const x = (c + x0 - tr.e) / k; colE[c] = interpY(edgeP, x) * tr.d + tr.f - y0; colY[c] = (Math.max(interpY(edgeP, x), M.oldEdge && x >= M.oldEdge[0].x && x <= M.oldEdge[2].x ? interpY(M.oldEdge, x) : -1e9) + drop) * tr.d + tr.f - y0; const g = x >= gL && x <= gR ? gumY(x) : null; colG[c] = g == null ? -1e9 : g * tr.d + tr.f - y0; }
+  // Até onde apagar: a separação real entre os dentes de cima e os de baixo. Parte-se da linha do bordo atual (marcas do
+  // central e dos caninos, prolongada para trás pela curva do sorriso) e procura-se, coluna a coluna, o vale escuro entre as arcadas logo abaixo;
+  // na dúvida apaga-se um pouco mais abaixo (o que se apaga a mais dos inferiores é reposto pela continuação deles).
+  const mmc = Math.abs(tr.d) / M.sc.mm, oe = M.oldEdge;
+  const prior = x => !oe ? interpY(edgeP, x) + Math.max(0, (M.siY ?? M.edgeY) - M.edgeY) : x < oe[0].x ? oe[0].y + Math.min(0, interpY(edgeP, x) - interpY(edgeP, oe[0].x)) : x > oe[2].x ? oe[2].y + Math.min(0, interpY(edgeP, x) - interpY(edgeP, oe[2].x)) : interpY(oe, x); // para trás dos caninos acompanha a curva do sorriso (sobe), para não entrar pelos dentes inferiores
+  const lum = (c, y) => { const o = (y * W + c) * 4; return .3 * px[o] + .59 * px[o + 1] + .11 * px[o + 2]; }, sep = new Float32Array(W);
+  for (let c = 0; c < W; c++) {
+    const e = prior((c + x0 - tr.e) / k) * tr.d + tr.f - y0, ya = Math.max(3, Math.round(e - .5 * mmc)), yb = Math.min(H - 4, Math.round(e + 2 * mmc)), up = Math.max(3, Math.round(3 * mmc)); let best = -1;
+    const v = y => (lum(c, y - 2) + lum(c, y - 1) + lum(c, y) + lum(c, y + 1) + lum(c, y + 2)) / 5;
+    for (let y = ya; y <= yb && best < 0; y++) { // primeiro vale nítido a descer: dente claro por cima, mais escuro aqui, e volta a clarear (ou fica escuro) por baixo
+      if (inM[(y * W + c) * 4 + 3] < 128) continue; const vy = v(y); if (vy > v(y - 2) || vy > v(y + 2)) continue;
+      let mxA = 0; for (let q = Math.max(2, y - up); q < y; q++) mxA = Math.max(mxA, lum(c, q)); if (mxA - vy > 24) best = y;
+    }
+    sep[c] = best > 0 ? best : e + .3 * mmc;
+  }
+  { const r = Math.max(2, Math.round(W / 70)), s2 = Float32Array.from(sep); for (let c = 0; c < W; c++) { const w = []; for (let d = -r; d <= r; d++) if (c + d >= 0 && c + d < W) w.push(s2[c + d]); w.sort((p, q) => p - q); sep[c] = w[w.length >> 1]; } } // mediana: linha coerente, sem saltos
+  const colY = [], colG = [], colE = []; for (let c = 0; c < W; c++) { const x = (c + x0 - tr.e) / k; colE[c] = interpY(edgeP, x) * tr.d + tr.f - y0; colY[c] = Math.max(colE[c] + .6 * mmc, sep[c] + .4 * mmc); const g = x >= gL && x <= gR ? gumY(x) : null; colG[c] = g == null ? -1e9 : g * tr.d + tr.f - y0; }
   const A = new Float32Array(W * H), gum = [], dark = [];
   for (let y = 0; y < H; y++) for (let c = 0; c < W; c++) {
     const i = y * W + c, o = i * 4; if (inM[o + 3] < 128) continue;
     const r = px[o], g = px[o + 1], b = px[o + 2], mxv = Math.max(r, g, b), sat = mxv ? (mxv - Math.min(r, g, b)) / mxv : 0, Y = .3 * r + .59 * g + .11 * b;
-    if (Y > 78 && sat < .42 && y < colY[c]) A[i] = 1;
+    if (Y > 62 && sat < .5 && y < colY[c]) A[i] = 1;
     else if (sat > .38 && r > g + 35 && Y > 60 && Y < 210) gum.push(r, g, b); else if (Y < 55) dark.push(r, g, b);
   }
   const med = (a, def) => { if (a.length < 120) return def; const out = []; for (let ch = 0; ch < 3; ch++) { const v = []; for (let j = ch; j < a.length; j += 3) v.push(a[j]); v.sort((p, q) => p - q); out.push(v[v.length >> 1]); } return out; };
@@ -912,12 +928,12 @@ function drawDsd(ctx, s, lw, sel = null) {
 }
 // Biblioteca de dentes (texturas reais recortadas de fotografias; importada pelo utilizador e guardada só neste dispositivo):
 // { famílias: { A: { c|l|k|p: { tex: dataURL (mesial à esquerda), ar, uv } } } }
-const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=75';
+const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=76';
 function tlibImg(url) { let im = TLIB_IMG.get(url); if (!im) { im = new Image(); im.onload = () => { if (S.step === 'proposta') { renderPView(); } }; im.src = url; TLIB_IMG.set(url, im); } return im.complete && im.naturalWidth ? im : null; }
 // biblioteca incluída na app (lib/dentes.json) + formas importadas pelo utilizador (S.settings.tlib)
 let TLIB_BUILTIN = null, ARCS = []; // ARCS: arcadas superiores reais completas (foto + posição de cada dente)
 const arcOf = d => d.arc === 'x' ? null : (ARCS.find(a => a.id === d.arc) || ARCS[0] || null);
-fetch('lib/dentes.json?v=75').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; ARCS = (j.arcos || []).map(a => ({ ...a, url: a.img + '?v=75' })); if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
+fetch('lib/dentes.json?v=76').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; ARCS = (j.arcos || []).map(a => ({ ...a, url: a.img + '?v=76' })); if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
 const tlib = () => (TLIB_BUILTIN || S.settings.tlib) ? { ...(TLIB_BUILTIN || {}), ...(S.settings.tlib || {}) } : null;
 const tlibLoaded = () => [GUM_TEX].concat(ARCS.map(a => a.url), Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).every(u => TLIB_IMG.get(u)?.complete);
 // carrega todas as texturas (antes de exportar e ao entrar na Proposta)
