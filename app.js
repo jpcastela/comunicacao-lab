@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=78';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=79';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -90,7 +90,7 @@ const TARGET = '#b6f36a';
 const PHOTO_BG = '#777777'; // cinzento neutro 18%: à volta das fotos na app (o PowerPoint mantém o fundo preto do template)
 
 const INFO_FIELDS = [['paciente', 'Paciente'], ['codigo', 'Código do paciente', 'usado ao anonimizar'], ['pedido', 'Pedido'], ['tratamento', 'Tratamento'], ['arcada', 'Arcada'], ['material', 'Material'], ['ndentes', 'Número de Dentes']];
-const CONS = [['cor', 'Cor', ''], ['forma', 'Forma dos dentes', 'Manter'], ['largura', 'Largura dos dentes', 'Manter'], ['bordo', 'Bordo incisal (IC)', 'Manter'], ['margem', 'Margem cervical (IC)', 'Manter'], ['dvo', 'DVO', 'Manter'], ['linhaMedia', 'Linha média', ''], ['corredor', 'Corredor bucal', ''], ['plano', 'Plano oclusal', ''], ['suporte', 'Suporte labial', ''], ['notas', 'Notas', '']];
+const CONS = [['cor', 'Cor', ''], ['forma', 'Forma dos dentes', 'Manter'], ['largura', 'Largura dos dentes', 'Manter'], ['bordo', 'Bordo incisal (IC)', 'Manter'], ['margem', 'Margem cervical (IC)', 'Manter'], ['dvo', 'DVO', 'Manter'], ['linhaMedia', 'Linha média', ''], ['corredor', 'Corredor bucal', ''], ['plano', 'Plano oclusal', ''], ['suporte', 'Suporte labial', ''], ['desenho', 'Ajustes ao desenho', ''], ['notas', 'Notas', '']];
 const VITA = ['BL1', 'BL2', 'BL3', 'BL4', 'A1', 'A2', 'A3', 'A3.5', 'A4', 'B1', 'B2', 'B3', 'B4', 'C1', 'C2', 'C3', 'C4', 'D2', 'D3', 'D4'];
 const ESQUEMAS = ['Proteção mútua (guia canina)', 'Função de grupo', 'Oclusão balanceada bilateral', 'Manter atual'];
 const BRUX_DEF = { incl: '25', bennett: '20' }; // articulador para bruxómanos (editáveis)
@@ -942,12 +942,12 @@ function drawDsd(ctx, s, lw, sel = null) {
 }
 // Biblioteca de dentes (texturas reais recortadas de fotografias; importada pelo utilizador e guardada só neste dispositivo):
 // { famílias: { A: { c|l|k|p: { tex: dataURL (mesial à esquerda), ar, uv } } } }
-const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=78';
+const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=79';
 function tlibImg(url) { let im = TLIB_IMG.get(url); if (!im) { im = new Image(); im.onload = () => { if (S.step === 'proposta') { renderPView(); } }; im.src = url; TLIB_IMG.set(url, im); } return im.complete && im.naturalWidth ? im : null; }
 // biblioteca incluída na app (lib/dentes.json) + formas importadas pelo utilizador (S.settings.tlib)
 let TLIB_BUILTIN = null, ARCS = []; // ARCS: arcadas superiores reais completas (foto + posição de cada dente)
 const arcOf = d => d.arc === 'x' ? null : (ARCS.find(a => a.id === d.arc) || ARCS[0] || null);
-fetch('lib/dentes.json?v=78').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; ARCS = (j.arcos || []).map(a => ({ ...a, url: a.img + '?v=78' })); if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
+fetch('lib/dentes.json?v=79').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; ARCS = (j.arcos || []).map(a => ({ ...a, url: a.img + '?v=79' })); if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
 const tlib = () => (TLIB_BUILTIN || S.settings.tlib) ? { ...(TLIB_BUILTIN || {}), ...(S.settings.tlib || {}) } : null;
 const tlibLoaded = () => [GUM_TEX].concat(ARCS.map(a => a.url), Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).every(u => TLIB_IMG.get(u)?.complete);
 // carrega todas as texturas (antes de exportar e ao entrar na Proposta)
@@ -1477,11 +1477,43 @@ function decidedText(s, r) {
   if (d?.s === 'edit') return d.t ?? r.prop;
   return r.prop;
 }
+// ---- ajustes manuais ao desenho do sorriso: texto para a proposta + revisão pelos critérios ----
+// lines: o que foi mudado em relação ao desenho que a app propôs (linguagem do técnico, 0,5 mm); warns: o que, no desenho
+// final, sai dos valores de referência (só para o clínico, não vai para o técnico).
+function dsdAdj(s) {
+  const d = dsdOf(s), lines = [], warns = []; if (!d.on) return { lines, warns };
+  const r5 = v => Math.round((v || 0) * 2) / 2, mmS = v => String(Math.abs(v)).replace('.', ',') + ' mm', f1 = v => Math.abs(v).toFixed(1).replace('.', ',');
+  if (r5(d.len)) lines.push(`todos os dentes: ${d.len > 0 ? 'alongar' : 'encurtar'} ${mmS(r5(d.len))} no bordo`);
+  if (r5(d.wid)) lines.push(`centrais: ${d.wid > 0 ? 'alargar' : 'estreitar'} ${mmS(r5(d.wid))} (os restantes na mesma proporção)`);
+  if (d.ratio != null) lines.push(`laterais com ${Math.round(d.ratio * 100)}% da largura dos centrais`);
+  if (r5(d.arch)) lines.push(`arco ${d.arch > 0 ? 'mais largo' : 'mais estreito'} ${mmS(r5(d.arch))} de cada lado`);
+  const txt = a => { if (!a) return ''; const p = [], dy = r5(a.dy), dh = r5(a.dh), dx = r5(a.dx), dw = r5(a.dw);
+    if (dy) p.push(`${dy > 0 ? 'descer' : 'subir'} ${mmS(dy)}`); if (dh) p.push(`${dh > 0 ? 'alongar' : 'encurtar'} ${mmS(dh)} no bordo`);
+    if (dx) p.push(`mover ${mmS(dx)} para ${dx > 0 ? 'distal' : 'mesial'}`); if (dw) p.push(`${dw > 0 ? 'alargar' : 'estreitar'} ${mmS(dw)}`); return p.join(', '); };
+  for (const n of '123456') { const a = txt(d.t?.['1' + n]), b = txt(d.t?.['2' + n]);
+    if (a && a === b) lines.push(`1${n} e 2${n}: ${a}`); else { if (a) lines.push(`1${n}: ${a}`); if (b) lines.push(`2${n}: ${b}`); } }
+  const M = lines.length && dsdModel(s); if (!M) return { lines, warns };
+  const mm = M.sc.mm, by = Object.fromEntries(M.teeth.map(T => [T.t, T])), wd = T => Math.abs(T.x1 - T.x0) * mm;
+  for (const q of ['1', '2']) { const c = by[q + '1'], l = by[q + '2'], k = by[q + '3']; if (!c || !l || !k) continue;
+    const dl = (c.yE - l.yE) * mm, dk = (c.yE - k.yE) * mm, wl = wd(c) / ((c.yE - c.yM) * mm) * 100, lc = wd(l) / wd(c) * 100;
+    if (dl < .25 || dl > 1.75) warns.push(`${q}2: bordo ${dl < -.25 ? `${f1(dl)} mm abaixo do` : dl < .25 ? 'ao nível do' : `${f1(dl)} mm acima do`} bordo do central (referência: 0,5–1,5 mm mais curto)`);
+    if (dk < -.25 || dk > 1.25) warns.push(`${q}3: cúspide ${dk < 0 ? `${f1(dk)} mm abaixo` : `${f1(dk)} mm acima`} do bordo do central (referência: 0–1 mm acima)`);
+    if (wl < rule('whMin') - 1 || wl > rule('whMax') + 1) warns.push(`${q}1: largura/altura ${Math.round(wl)}% (referência: ${rule('whMin')}–${rule('whMax')}%)`);
+    if (lc < rule('lcMin') - 1 || lc > rule('lcMax') + 1) warns.push(`${q}2: ${Math.round(lc)}% da largura do central (referência: ${rule('lcMin')}–${rule('lcMax')}%)`);
+    for (let i = 1; i < 6; i++) { const a = by[q + i], b = by[q + (i + 1)]; if (!a || !b) continue; const gap = (b.x0 - a.x1) * a.side * mm;
+      if (gap > .3) warns.push(`espaço de ${f1(gap)} mm entre ${a.t} e ${b.t}`); else if (gap < -.3) warns.push(`sobreposição de ${f1(gap)} mm entre ${a.t} e ${b.t}`); } }
+  if (by['11'] && by['21']) { const gap = (by['21'].x0 - by['11'].x0) * mm; if (gap > .3) warns.push(`espaço de ${f1(gap)} mm entre 11 e 21`); else if (gap < -.3) warns.push(`sobreposição de ${f1(gap)} mm entre 11 e 21`); }
+  for (const n of '123456') { const a = by['1' + n], b = by['2' + n]; if (!a || !b) continue; const de = (a.yE - b.yE) * mm, dm = (a.yM - b.yM) * mm, dwd = wd(a) - wd(b), p = [];
+    if (Math.abs(de) > .3) p.push(`bordos com ${f1(de)} mm de diferença`); if (Math.abs(dm) > .3) p.push(`margens com ${f1(dm)} mm de diferença`); if (Math.abs(dwd) > .3) p.push(`larguras com ${f1(dwd)} mm de diferença`);
+    if (p.length) warns.push(`1${n} e 2${n} assimétricos: ${p.join(', ')}`); }
+  return { lines, warns };
+}
 function composeCons(s, rows = findings(s)) {
   const out = {};
   for (const [f, , def] of CONS) {
     if (f === 'cor') { out[f] = s.cor || ''; continue; }
     if (s.manual[f]) { out[f] = s.cons[f] ?? ''; continue; }
+    if (f === 'desenho') { const a = dsdAdj(s).lines; out[f] = a.length ? 'A somar ao indicado acima — ' + a.join('; ') : ''; continue; } // ajustes manuais ao desenho do sorriso
     if (f === 'dvo' && s.dvo?.mode) { out[f] = s.dvo.mode === 'Manter' ? 'Manter' : `${s.dvo.mode}${s.dvo.mm ? ` ${String(s.dvo.mm).replace('.', ',')} mm` : ''}`; continue; }
     const rel = rows.filter(r => r.field === f && !r.todo), texts = rel.map(r => decidedText(s, r)).filter(Boolean);
     out[f] = texts.length ? cap(texts.join('; ')) : rel.length ? 'Manter' : def;
@@ -2404,7 +2436,7 @@ function dsdEditor(box, bar, s, done) {
     $('[data-sym]', bar).onchange = e => { sym = PV.dsdSym = e.target.checked; };
     $('[data-rt]', bar)?.addEventListener('click', () => { delete d.t[sel]; if (sym) delete d.t[HOMO(sel)]; save(); redraw(); });
     $('[data-ra]', bar).onclick = () => { d.t = {}; save(); redraw(); };
-    $('[data-ok]', bar).onclick = () => { PV.dsdEdit = false; PV.dsdSel = null; save(); renderPView(); renderDsdCard(); done(); };
+    $('[data-ok]', bar).onclick = () => { PV.dsdEdit = false; PV.dsdSel = null; save(); renderPView(); renderDsdCard(); updateConsValues(); done(); };
   };
   let drag = null, raf = 0;
   c.onpointerdown = e => {
@@ -2442,12 +2474,12 @@ function renderDsdCard() {
         : `<p class="small muted" style="margin:6px 0 0">A carregar a biblioteca de dentes…</p>`}
       ${d.real && !arcOf(d) ? `<p class="small muted" style="margin:6px 0 0"><label class="linkb">+ Acrescentar formas (ficheiro de biblioteca)<input type="file" accept=".json,application/json" data-tlibin hidden></label></p>` : ''}
       <div class="row wr" style="margin-top:8px"><button data-dsdreset>Repor</button><span class="sp"></span><button data-dsdedit>✎ Ajustar dentes à mão</button><button class="primary" data-dsdview>Ver antes / depois</button></div>
-      ${Object.keys(d.t || {}).length ? `<p class="small muted" style="margin:6px 0 0">Ajustes manuais em ${Object.keys(d.t).length} dente(s).</p>` : ''}
+      ${(A => A.lines.length ? `<div class="adjbox"><div class="small"><b>Ajustes ao desenho</b> <span class="muted">· passam para a proposta escrita («Ajustes ao desenho»)</span></div><ul>${A.lines.map(t => `<li>${esc(t)}</li>`).join('')}</ul>${A.warns.length ? `<div class="small adjw"><b>⚠ Revisão pelos critérios</b></div><ul class="adjw">${A.warns.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : `<div class="small adjok">✓ Revisão: dentro dos valores de referência.</div>`}</div>` : '')(dsdAdj(s))}
       <p class="small muted" style="margin:8px 0 0">Central: ${f(M.W1.toFixed(1))} × ${f(M.L1.toFixed(1))} mm (${Math.round(M.W1 / M.L1 * 100)}%). É uma simulação para comunicar a ideia — não substitui o enceramento nem a prova.</p>`) : ''}`;
   $('[data-dsdon]', el).onchange = e => { d.on = e.target.checked; if (d.on && d.real == null) d.real = true; save(); if (d.on) { PV.slot = 'sorA'; PV.mode = 'dsd'; PV.ini = false; } else if (PV.mode === 'dsd') PV.mode = 'lines'; renderDsdCard(); renderPView(); };
-  for (const i of $$('[data-dsd]', el)) { i.oninput = () => { d[i.dataset.dsd] = +i.value; $('b', i.parentNode).textContent = f(i.value) + (['ratio', 'lum', 'warm'].includes(i.dataset.dsd) ? '' : ' mm'); PV.slot = 'sorA'; PV.mode = 'dsd'; renderPView(); }; i.onchange = () => { save(); renderDsdCard(); }; }
+  for (const i of $$('[data-dsd]', el)) { i.oninput = () => { d[i.dataset.dsd] = +i.value; $('b', i.parentNode).textContent = f(i.value) + (['ratio', 'lum', 'warm'].includes(i.dataset.dsd) ? '' : ' mm'); PV.slot = 'sorA'; PV.mode = 'dsd'; renderPView(); }; i.onchange = () => { save(); renderDsdCard(); updateConsValues(); }; }
   $('[data-dsdfill]', el)?.addEventListener('change', e => { d.fill = e.target.checked; save(); renderPView(); });
-  $('[data-dsdreset]', el)?.addEventListener('click', () => { Object.assign(d, { len: 0, wid: 0, ratio: null, arch: 0, lum: 0, warm: 0, t: {} }); save(); renderDsdCard(); renderPView(); });
+  $('[data-dsdreset]', el)?.addEventListener('click', () => { Object.assign(d, { len: 0, wid: 0, ratio: null, arch: 0, lum: 0, warm: 0, t: {} }); save(); renderDsdCard(); renderPView(); updateConsValues(); });
   for (const b of $$('[data-dsdmode]', el)) b.onclick = () => { d.real = b.dataset.dsdmode === '1'; save(); renderDsdCard(); renderPView(); };
   for (const b of $$('[data-arc]', el)) b.onclick = () => { d.arc = b.dataset.arc; save(); renderDsdCard(); renderPView(); };
   for (const b of $$('[data-fam]', el)) b.onclick = () => { d.fam = b.dataset.fam; save(); renderDsdCard(); renderPView(); };
@@ -2630,11 +2662,11 @@ function renderConsForm() {
     if (f === 'cor') w = `<input type="text" list="vitaList" data-cor value="${esc(s.cor || '')}" placeholder="ex.: BL3 (escala VITA)" autocomplete="off">`;
     else if (f === 'dvo') w = `<div class="row wr"><select data-dvo="mode" style="flex:2;min-width:160px"><option value="">Usar proposta</option><option>Manter</option><option>Aumentar</option><option>Diminuir</option></select>
       <input type="number" inputmode="decimal" step="0.5" data-dvo="mm" placeholder="mm" value="${esc(s.dvo.mm || '')}" style="flex:1;min-width:80px"></div><div class="small muted" data-dvotxt style="margin-top:4px"></div>`;
-    else w = `<div class="fw"><textarea data-cons="${f}" rows="${f === 'notas' ? 3 : 1}"></textarea><button class="reset" data-reset="${f}" title="Repor proposta" hidden>↺</button></div>` +
+    else w = `<div class="fw"><textarea data-cons="${f}" rows="${f === 'notas' ? 3 : f === 'desenho' ? 2 : 1}"></textarea><button class="reset" data-reset="${f}" title="Repor proposta" hidden>↺</button></div>` +
       (f === 'notas' ? `<div class="chips" id="phrases"></div>` : `<div class="chips lchips" data-lfor="${f}" hidden></div>`);
     if (f === 'suporte') return `<div class="lb">${l}<small>critério opcional</small></div><div class="optbox ${s.opt?.suporte ? 'on' : ''}" id="optSup">
       <label class="chk"><input type="checkbox" data-opt-sup ${s.opt?.suporte ? 'checked' : ''}> <span>Incluir o <b>suporte labial</b> nas guidelines para o técnico</span></label>${w}</div>`;
-    return `<div class="lb">${l}${f === 'notas' ? '<small>frases rápidas abaixo</small>' : ''}</div><div>${w}</div>`;
+    return `<div class="lb">${l}${f === 'notas' ? '<small>frases rápidas abaixo</small>' : f === 'desenho' ? '<small>do desenho do sorriso</small>' : ''}</div><div>${w}</div>`;
   }).join('');
   $('[data-dvo=mode]', el).value = s.dvo.mode || '';
   for (const inp of $$('[data-dvo]', el)) inp.addEventListener('input', () => { s.dvo[inp.dataset.dvo] = inp.value; save(); updateConsValues(); });
@@ -2756,12 +2788,12 @@ function photoPlan(s, o) {
 // Guidelines: os itens da ficha de comunicação com o laboratório (cor, forma, largura, bordo, margem, DVO, linha média,
 // corredor bucal, plano oclusal e suporte labial), com a indicação final de cada um; depois a oclusão e as notas, se existirem.
 const GL_ITEMS = [['cor', 'Cor'], ['forma', 'Forma Dentes'], ['largura', 'Largura Dentes'], ['bordo', 'Posição Bordo Incisal IC'], ['margem', 'Posição Margem Cervical IC'],
-  ['dvo', 'DVO'], ['linhaMedia', 'Linha média'], ['corredor', 'Corredor Bucal'], ['plano', 'Plano Oclusal'], ['suporte', 'Suporte Labial']];
+  ['dvo', 'DVO'], ['linhaMedia', 'Linha média'], ['corredor', 'Corredor Bucal'], ['plano', 'Plano Oclusal'], ['suporte', 'Suporte Labial'], ['desenho', 'Ajustes ao Desenho']];
 function checklist(s) {
   const v = composeCons(s), items = [], func = [];
   for (const [f, l] of GL_ITEMS) {
     if (f === 'suporte' && !s.opt?.suporte) continue; // critério opcional
-    const t = (v[f] || '').trim();
+    const t = (v[f] || '').trim(); if (f === 'desenho' && !t) continue; // só aparece se houver ajustes ao desenho
     if (f === 'cor') items.push({ l, v: t || 'não indicada', change: false, strong: !!t, dim: !t });
     else items.push({ l, v: cap(t) || 'Manter', change: !!t && !/^manter\b/i.test(t) });
   }
@@ -3160,4 +3192,4 @@ function route() {
   loadFonts();
   detReady.then(ok => { if (!ok) toast('Deteção facial indisponível neste navegador — as linhas ficam em posição genérica para ajustar', 'bad'); });
 })();
-window.__lab = { S, sess, dsdModel, dsdTex, dsdArc, dsdPair, dentalAuto, LIP_IN, cmpCanvas, iniSess, addIni, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
+window.__lab = { S, sess, dsdModel, dsdTex, dsdArc, dsdAdj, composeCons, checklist, dsdPair, dentalAuto, LIP_IN, cmpCanvas, iniSess, addIni, glabVisible, autoAlign, alignMatch, alignRot, findings, renderPhoto, buildPres, buildPdf, pdfBlob, pdfFinal, consGroups, checklist, deckPages, loadFonts, prepLogo, PV, renderPView, learnStore, learnPts, learnApply, learnMean, learnDec, learnTips, learnTxt, learnPhrases, profileAuto, imgOf, relocate, analyze, classify, assign, addFiles, loadRec, measure, composeCons, slidePlan, openMark, CLS, detReady, ED, go };
