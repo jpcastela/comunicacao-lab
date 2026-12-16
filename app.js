@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=80';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=81';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -943,12 +943,12 @@ function drawDsd(ctx, s, lw, sel = null) {
 }
 // Biblioteca de dentes (texturas reais recortadas de fotografias; importada pelo utilizador e guardada só neste dispositivo):
 // { famílias: { A: { c|l|k|p: { tex: dataURL (mesial à esquerda), ar, uv } } } }
-const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=80';
+const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=81';
 function tlibImg(url) { let im = TLIB_IMG.get(url); if (!im) { im = new Image(); im.onload = () => { if (S.step === 'proposta') { renderPView(); } }; im.src = url; TLIB_IMG.set(url, im); } return im.complete && im.naturalWidth ? im : null; }
 // biblioteca incluída na app (lib/dentes.json) + formas importadas pelo utilizador (S.settings.tlib)
 let TLIB_BUILTIN = null, ARCS = []; // ARCS: arcadas superiores reais completas (foto + posição de cada dente)
 const arcOf = d => d.arc === 'x' ? null : (ARCS.find(a => a.id === d.arc) || ARCS[0] || null);
-fetch('lib/dentes.json?v=80').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; ARCS = (j.arcos || []).map(a => ({ ...a, url: a.img + '?v=80' })); if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
+fetch('lib/dentes.json?v=81').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; ARCS = (j.arcos || []).map(a => ({ ...a, url: a.img + '?v=81' })); if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
 const tlib = () => (TLIB_BUILTIN || S.settings.tlib) ? { ...(TLIB_BUILTIN || {}), ...(S.settings.tlib || {}) } : null;
 const tlibLoaded = () => [GUM_TEX].concat(ARCS.map(a => a.url), Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).every(u => TLIB_IMG.get(u)?.complete);
 // carrega todas as texturas (antes de exportar e ao entrar na Proposta)
@@ -962,7 +962,8 @@ function dsdPair(s, o = {}) {
   // recorta à zona do sorriso para os dentes ficarem grandes
   const xs = M.teeth.flatMap(T => [T.x0, T.x1]), x0 = Math.min(...xs), x1 = Math.max(...xs), cx = (x0 + x1) / 2, ww = (x1 - x0) * 1.9, hh = ww * .62, cy = (M.marginY + M.edgeY) / 2;
   const r = { x: clamp((cx - ww / 2) * k, 0, a.width - 10), y: clamp((cy - hh / 2) * k, 0, a.height - 10) }; r.w = Math.min(ww * k, a.width - r.x); r.h = Math.min(hh * k, a.height - r.y);
-  const H = Math.round(r.h), W = Math.round(r.w), gap = Math.round(H * .02), band = Math.round(H * .09);
+  if (o.full) Object.assign(r, { x: 0, y: 0, w: a.width, h: a.height }); // face completa, sem recorte
+  const H = Math.round(r.h), W = Math.round(r.w), gap = Math.round(H * .02), band = Math.round(H * (o.full ? .06 : .09));
   const c = document.createElement('canvas'); c.width = W * 2 + gap; c.height = H + band; const x = c.getContext('2d');
   x.fillStyle = o.bg || '#000'; x.fillRect(0, 0, c.width, c.height); x.drawImage(a, r.x, r.y, r.w, r.h, 0, band, W, H); x.drawImage(b, r.x, r.y, r.w, r.h, W + gap, band, W, H);
   x.font = `700 ${Math.round(band * .5)}px ${JK ? "'Plus Jakarta Sans'," : ''} system-ui, sans-serif`; x.textBaseline = 'middle'; x.textAlign = 'center';
@@ -2853,7 +2854,7 @@ function photoPlan(s, o) {
     else if (REF_SLOTS.includes(sl.id) && hasRef(p)) out.push({ kind: 'photo', slot: sl.id, mode: 'ref' });
     if (o.marks && o.sim && hasSim(p, sl, s)) out.push({ kind: 'photo', slot: sl.id, mode: 'sim' });
     if (o.ini !== false && iniPhoto(s, sl.id)) out.push({ kind: 'photo', slot: sl.id, mode: 'cmp' }); // inicial | planeamento
-    if (sl.id === 'sorA' && canDsd(s)) out.push({ kind: 'photo', slot: 'sorA', mode: 'dsdcmp' }); // atual | desenho
+    if (sl.id === 'sorA' && canDsd(s)) out.push({ kind: 'photo', slot: 'sorA', mode: 'dsdface' }, { kind: 'photo', slot: 'sorA', mode: 'dsdcmp' }); // atual | desenho: face completa e close-up
   }
   for (const id of extraIds(s)) if (imgOf(s, id)) out.push({ kind: 'photo', slot: id, mode: 'plain' }); // todas as fotos submetidas
   return out;
@@ -2891,7 +2892,7 @@ function deckPages(s, o, meas = measurer()) {
 }
 const slidePlan = (s, o) => deckPages(s, o);
 
-const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida', cmp: 'inicial e planeamento', dsdcmp: 'atual e desenho proposto (simulação 2D)' };
+const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida', cmp: 'inicial e planeamento', dsdface: 'atual e desenho proposto, face completa (simulação 2D)', dsdcmp: 'atual e desenho proposto, close-up (simulação 2D)' };
 const photoCaption = (id, mode) => isExtra(id) ? `Foto ${slotNum(id)} · Foto adicional` : `Foto ${slotNum(id)} · ${slotOf(id).t.replace('Face — ', '').replace(/^./, c => c.toUpperCase())}${PHOTO_CAP[mode] ? ` — ${PHOTO_CAP[mode]}` : ''}`;
 const fileBase = (s, o) => `ProsthoPlan - ${((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '')}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}`;
 // Logótipo «Prostho | Plan.»: a barra laranja entre as duas palavras evoca a linha média; o ponto final é laranja.
@@ -2959,8 +2960,8 @@ function drawPage(sf, pg, n, N, s, o, ctx) {
   } else {
     chrome(photoCaption(pg.slot, pg.mode));
     // PowerPoint: bipupilar e linha média facial como linhas próprias sobre a foto (podem ser movidas no PowerPoint); no PDF ficam na imagem
-    const p = s.photos[pg.slot], slot = slotOf(pg.slot), vec = !!sf.vector && pg.mode !== 'plain' && pg.mode !== 'cmp' && slot.face && hasRef(p);
-    const c = pg.mode === 'dsdcmp' ? dsdPair(s, { anon: o.anon, bg: '#000000', maxW: ctx.maxW }) : pg.mode === 'cmp' ? cmpCanvas(s, pg.slot, 'plain', { anon: o.anon, bg: '#000000', maxW: ctx.maxW }) : renderPhoto(s, pg.slot, pg.mode, { anon: o.anon, bg: '#000000', maxW: ctx.maxW, noRef: vec });
+    const p = s.photos[pg.slot], slot = slotOf(pg.slot), dsdM = pg.mode === 'dsdcmp' || pg.mode === 'dsdface', vec = !!sf.vector && pg.mode !== 'plain' && pg.mode !== 'cmp' && !dsdM && slot.face && hasRef(p);
+    const c = dsdM ? dsdPair(s, { anon: o.anon, bg: '#000000', maxW: ctx.maxW, full: pg.mode === 'dsdface' }) : pg.mode === 'cmp' ? cmpCanvas(s, pg.slot, 'plain', { anon: o.anon, bg: '#000000', maxW: ctx.maxW }) : renderPhoto(s, pg.slot, pg.mode, { anon: o.anon, bg: '#000000', maxW: ctx.maxW, noRef: vec });
     if (!c) return;
     const top = 1.12, bh = SH - top - .72, bw = SW - 2 * M, k = Math.min(bw / c.width, bh / c.height), w = c.width * k, h = c.height * k, x0 = M + (bw - w) / 2, y0 = top + (bh - h) / 2;
     sf.image(c.toDataURL('image/jpeg', .92), x0, y0, w, h, photoCaption(pg.slot, pg.mode));
@@ -3093,22 +3094,46 @@ function renderExportar() {
       <label class="chk"><input type="checkbox" data-opt="anon" ${o.anon ? 'checked' : ''}> Anonimizar: código em vez do nome e barra nos olhos</label>
       <div class="acts"><button class="primary" data-act="pptx" ${miss.length ? 'disabled' : ''}>Exportar PowerPoint</button><button class="primary" data-act="pdf" ${miss.length ? 'disabled' : ''}>Exportar PDF</button><button data-act="caseFile">Exportar ficheiro do caso</button></div>
       <p class="small muted">As fotografias são processadas apenas neste dispositivo; ao exportar, os metadados das fotos (EXIF, localização) são removidos.</p></div>
-      <div class="card"><h2>Pré-visualização <small>${pages.length} diapositivos · o PDF é igual</small></h2><div class="slides" id="slides"></div></div>
+      <div class="card"><h2>Pré-visualização <small>${pages.length} diapositivos · o PDF é igual · toque num diapositivo para o ampliar</small></h2><div class="slides" id="slides"></div></div>
       <div class="next"><button data-go="proposta">‹ Proposta</button></div>`;
     for (const inp of $$('[data-opt]', el)) inp.onchange = () => { o[inp.dataset.opt] = inp.checked; saveSettings(); draw(); };
     $('[data-blogo]', el).onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/png,image/jpeg,image/webp,image/svg+xml'; f.onchange = async () => { if (!f.files[0]) return; try { S.settings.brand = await prepLogo(f.files[0]); saveSettings(); toast('Logótipo guardado', 'ok'); draw(); } catch (e) { console.error(e); toast('Não foi possível ler essa imagem', 'bad'); } }; f.click(); };
     $('[data-blogorm]', el)?.addEventListener('click', () => { delete S.settings.brand; saveSettings(); draw(); });
     $('[data-bplate]', el)?.addEventListener('change', e => { S.settings.brand.plate = e.target.checked; saveSettings(); draw(); });
-    const wrap = $('#slides'), K = { plain: '', ref: 'bipupilar + LM', lines: 'marcações', sim: 'simulação', cmp: 'inicial | planeamento', dsdcmp: 'atual | desenho' };
+    const wrap = $('#slides'), K = { plain: '', ref: 'bipupilar + LM', lines: 'marcações', sim: 'simulação', cmp: 'inicial | planeamento', dsdface: 'atual | desenho · face', dsdcmp: 'atual | desenho · close-up' }, thumbs = [];
     pages.forEach((it, n) => {
-      const d = document.createElement('div'); d.className = 'sl';
-      if (it.kind === 'photo') { const c = it.mode === 'dsdcmp' ? dsdPair(s, { maxW: 600, anon: o.anon, bg: '#000000' }) : it.mode === 'cmp' ? cmpCanvas(s, it.slot, 'plain', { maxW: 320, anon: o.anon, bg: '#000000' }) : renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
+      const d = document.createElement('div'); d.className = 'sl'; d.title = 'Ampliar este diapositivo'; d.tabIndex = 0; d.setAttribute('role', 'button'); thumbs.push(d);
+      d.onclick = () => slideFull(pages, n, s, o, thumbs); d.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); slideFull(pages, n, s, o, thumbs); } };
+      if (it.kind === 'photo') { const c = it.mode === 'dsdcmp' || it.mode === 'dsdface' ? dsdPair(s, { maxW: 600, anon: o.anon, bg: '#000000', full: it.mode === 'dsdface' }) : it.mode === 'cmp' ? cmpCanvas(s, it.slot, 'plain', { maxW: 320, anon: o.anon, bg: '#000000' }) : renderPhoto(s, it.slot, it.mode, { maxW: 320, anon: o.anon, bg: '#000000' }); if (c) d.append(c); if (K[it.mode]) d.insertAdjacentHTML('beforeend', `<span class="kind">${K[it.mode]}</span>`); }
       else if (it.kind === 'cover') { const c = coverLines(s, o); d.innerHTML = `<div class="tx cover">${brandLogo() ? `<img class="blogo${brandLogo().plate ? ' plate' : ''}" src="${brandLogo().logo}" alt="">` : ''}<span class="wm">Prostho<span class="mid"></span>Plan<i>.</i></span><b>Paciente: ${esc(c.name || '')}</b>${c.rows.filter(([, v]) => v).map(([l, v]) => `<div><b style="display:inline;font-size:inherit">${esc(l)}:</b> ${esc(v)}</div>`).join('')}</div>`; }
       else d.innerHTML = `<div class="tx"><b>Guidelines${it.cont ? ' (cont.)' : ''}</b>${it.blocks.map(b => b.type === 'sec' ? `<div style="color:#ff6a33;font-weight:700;margin-top:3px">${esc(b.t)}</div>` : b.type === 'note' ? `<div>• ${esc(b.t)}</div>` : `<div>• <u style="text-decoration-color:#ff4f12"><b style="display:inline;font-size:inherit">${esc(b.it.l)}:</b></u> ${esc(b.it.v)}</div>`).join('')}</div>`;
       d.insertAdjacentHTML('beforeend', `<span class="no">${n + 1}</span>`); wrap.append(d);
     });
   };
   draw();
+}
+// Exportar: ver um diapositivo em grande (fotos em alta resolução; tocar amplia, arrastar percorre; setas mudam de diapositivo)
+function slideFull(pages, n0, s, o, thumbs) {
+  let n = n0;
+  openDlg(`<div class="pv-dlg"><div class="pv-top"><b id="slT"></b><span class="small muted" id="slC" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><button class="ghost" data-x aria-label="Fechar">✕</button></div>
+    <div class="pv-full"><button class="pv-nav prev" data-sln="-1" aria-label="Diapositivo anterior">‹</button><div class="pv-img big" id="slBig" title="Toque para ampliar ou reduzir; ampliado, arraste para percorrer. Setas ← → mudam de diapositivo."></div><button class="pv-nav next" data-sln="1" aria-label="Diapositivo seguinte">›</button></div></div>`, 'full');
+  const big = $('#slBig', dlg), O = { anon: o.anon, bg: '#000000' };
+  const show = i => { n = (i + pages.length) % pages.length; const it = pages[n]; big.classList.remove('zoomed'); big.scrollLeft = big.scrollTop = 0;
+    $('#slT', dlg).textContent = `Diapositivo ${n + 1} de ${pages.length}`;
+    $('#slC', dlg).textContent = it.kind === 'photo' ? photoCaption(it.slot, it.mode) : it.kind === 'cover' ? 'Capa' : `Guidelines${it.cont ? ' (cont.)' : ''}`;
+    let c = null;
+    if (it.kind === 'photo') c = it.mode === 'dsdcmp' || it.mode === 'dsdface' ? dsdPair(s, { ...O, maxW: 3200, full: it.mode === 'dsdface' }) : it.mode === 'cmp' ? cmpCanvas(s, it.slot, 'plain', { ...O, maxW: 2400 }) : renderPhoto(s, it.slot, it.mode, { ...O, maxW: 3200 });
+    else { c = document.createElement('div'); c.className = 'slbig'; c.innerHTML = $('.tx', thumbs[n])?.outerHTML || ''; }
+    if (c) mountZoom(big, c); else big.innerHTML = '';
+  };
+  for (const b of $$('[data-sln]', dlg)) b.onclick = () => show(n + +b.dataset.sln);
+  let sw = null, swT = 0;
+  big.addEventListener('click', ev => { if (Date.now() - swT < 500) ev.stopImmediatePropagation(); }, { capture: true });
+  big.addEventListener('pointerdown', e => { sw = big.classList.contains('zoomed') ? null : { x: e.clientX, y: e.clientY }; });
+  big.addEventListener('pointerup', e => { if (!sw) return; const dx = e.clientX - sw.x, dy = e.clientY - sw.y; sw = null; if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) { swT = Date.now(); show(n + (dx < 0 ? 1 : -1)); } });
+  const key = e => { if (e.key === 'ArrowRight') { e.preventDefault(); show(n + 1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); show(n - 1); } };
+  dlg.addEventListener('keydown', key); dlg.addEventListener('close', () => dlg.removeEventListener('keydown', key), { once: true });
+  show(n0);
 }
 async function exportPptx() {
   if (!window.PptxGenJS) { toast('Biblioteca de exportação não carregada — recarregue a página', 'bad'); return; }
