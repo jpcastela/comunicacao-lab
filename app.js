@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=81';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=82';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -943,12 +943,12 @@ function drawDsd(ctx, s, lw, sel = null) {
 }
 // Biblioteca de dentes (texturas reais recortadas de fotografias; importada pelo utilizador e guardada só neste dispositivo):
 // { famílias: { A: { c|l|k|p: { tex: dataURL (mesial à esquerda), ar, uv } } } }
-const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=81';
+const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=82';
 function tlibImg(url) { let im = TLIB_IMG.get(url); if (!im) { im = new Image(); im.onload = () => { if (S.step === 'proposta') { renderPView(); } }; im.src = url; TLIB_IMG.set(url, im); } return im.complete && im.naturalWidth ? im : null; }
 // biblioteca incluída na app (lib/dentes.json) + formas importadas pelo utilizador (S.settings.tlib)
 let TLIB_BUILTIN = null, ARCS = []; // ARCS: arcadas superiores reais completas (foto + posição de cada dente)
 const arcOf = d => d.arc === 'x' ? null : (ARCS.find(a => a.id === d.arc) || ARCS[0] || null);
-fetch('lib/dentes.json?v=81').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; ARCS = (j.arcos || []).map(a => ({ ...a, url: a.img + '?v=81' })); if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
+fetch('lib/dentes.json?v=82').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; ARCS = (j.arcos || []).map(a => ({ ...a, url: a.img + '?v=82' })); if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
 const tlib = () => (TLIB_BUILTIN || S.settings.tlib) ? { ...(TLIB_BUILTIN || {}), ...(S.settings.tlib || {}) } : null;
 const tlibLoaded = () => [GUM_TEX].concat(ARCS.map(a => a.url), Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).every(u => TLIB_IMG.get(u)?.complete);
 // carrega todas as texturas (antes de exportar e ao entrar na Proposta)
@@ -1762,7 +1762,7 @@ function cmpCanvas(s, id, mode, o = {}) {
   x.drawImage(a, ra.x, ra.y, ra.w, ra.h, 0, band, wa, H); x.drawImage(b, rb.x, rb.y, rb.w, rb.h, wa + gap, band, wb, H);
   x.font = `700 ${Math.round(band * .5)}px ${JK ? "'Plus Jakarta Sans'," : ''} system-ui, sans-serif`; x.textBaseline = 'middle'; x.textAlign = 'center';
   x.fillStyle = '#a3a3ab'; x.fillText('INICIAL', wa / 2, band / 2);
-  x.fillStyle = '#ff4f12'; x.fillText(`PLANEAMENTO${S.c.sessions.filter(z => !z.ini).length > 1 ? ' · ' + s.name.toUpperCase() : ''}`, wa + gap + wb / 2, band / 2);
+  x.fillStyle = '#ff4f12'; x.fillText(`ATUAL${S.c.sessions.filter(z => !z.ini).length > 1 ? ' · ' + s.name.toUpperCase() : ''}`, wa + gap + wb / 2, band / 2);
   return c;
 }
 function teethSvg(hl) {
@@ -2614,11 +2614,11 @@ function renderPView(rows) {
   el.classList.toggle('min', PV.hide);
   const I = iniFor(s), nPairs = I ? ids.filter(x => iniPhoto(s, x)).length : 0, cmpOn = !!(I && nPairs && (PV.ini ?? true)), hasIni = !!iniPhoto(s, id);
   el.innerHTML = `<div class="pv-h"><b>Fotos</b>${crit ? `<span class="small muted">· ${esc(crit.crit)}</span>` : ''}
-    ${nPairs ? `<div class="seg pv-cmpseg" role="group" aria-label="Comparação com as fotos iniciais"><button data-pvc="0" class="${cmpOn ? '' : 'on'}" aria-pressed="${!cmpOn}">Planeamento</button><button data-pvc="1" class="${cmpOn ? 'on' : ''}" aria-pressed="${cmpOn}">⇆ Inicial vs planeamento</button></div>` : ''}
+    ${nPairs ? `<div class="seg pv-cmpseg" role="group" aria-label="Comparação com as fotos iniciais"><button data-pvc="0" class="${cmpOn ? '' : 'on'}" aria-pressed="${!cmpOn}">Atual</button><button data-pvc="1" class="${cmpOn ? 'on' : ''}" aria-pressed="${cmpOn}">⇆ Inicial vs planeamento</button></div>` : ''}
     <button class="ghost pv-tg" data-pva="hide" aria-expanded="${!PV.hide}">${PV.hide ? 'Mostrar' : 'Ocultar'}</button></div>
     <div class="pv-body"${PV.hide ? ' hidden' : ''}>
     <div class="pv-tabs" role="tablist">${ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}${cmpOn && iniPhoto(s, x) ? ' has-ini' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}${iniPhoto(s, x) ? ' — tem foto inicial' : ''}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('')}</div>
-    ${cmpOn && !hasIni ? '<div class="small muted pv-noini">Sem foto inicial deste enquadramento — a mostrar só a do planeamento. As fotos com inicial estão assinaladas com ⇆.</div>' : ''}
+    ${cmpOn && !hasIni ? '<div class="small muted pv-noini">Sem foto inicial deste enquadramento — a mostrar só a atual. As fotos com inicial estão assinaladas com ⇆.</div>' : ''}
     <div class="pv-stage"><div class="pv-img" id="pvImg" title="Toque para ampliar"></div>
     <div class="pv-f">${canLines ? `<div class="seg" role="group" aria-label="Ver">${[['plain', 'Sem linhas'], ['lines', 'Marcações'], ...(canSim ? [['sim', 'Simulação']] : []), ...(canD ? [['dsd', 'Desenho']] : [])].map(([v, l]) => `<button data-pvm="${v}" class="${mode === v ? 'on' : ''}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : '<span class="small muted">Foto sem marcações</span>'}
       <span class="sp"></span>${slot.groups ? `<button class="ghost" data-mark="${id}">Ajustar pontos</button>` : ''}<button class="ghost" data-pva="full">Ampliar</button></div></div></div>`;
@@ -2892,7 +2892,7 @@ function deckPages(s, o, meas = measurer()) {
 }
 const slidePlan = (s, o) => deckPages(s, o);
 
-const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida', cmp: 'inicial e planeamento', dsdface: 'atual e desenho proposto, face completa (simulação 2D)', dsdcmp: 'atual e desenho proposto, close-up (simulação 2D)' };
+const PHOTO_CAP = { plain: '', ref: 'bipupilar e linha média facial', lines: 'linhas de referência e marcações', sim: 'simulação da posição pretendida', cmp: 'inicial e atual', dsdface: 'atual e desenho proposto, face completa (simulação 2D)', dsdcmp: 'atual e desenho proposto, close-up (simulação 2D)' };
 const photoCaption = (id, mode) => isExtra(id) ? `Foto ${slotNum(id)} · Foto adicional` : `Foto ${slotNum(id)} · ${slotOf(id).t.replace('Face — ', '').replace(/^./, c => c.toUpperCase())}${PHOTO_CAP[mode] ? ` — ${PHOTO_CAP[mode]}` : ''}`;
 const fileBase = (s, o) => `ProsthoPlan - ${((o.anon ? S.c.info.codigo : S.c.info.paciente || S.c.info.codigo) || 'caso').replace(/[\\/:*?"<>|]/g, '')}${S.c.sessions.length > 1 ? ` - ${s.name}` : ''}`;
 // Logótipo «Prostho | Plan.»: a barra laranja entre as duas palavras evoca a linha média; o ponto final é laranja.
@@ -3086,7 +3086,7 @@ function renderExportar() {
       <p class="small muted">As fotos seguem a ordem do protocolo. As de sorriso máximo e com afastadores vão em duplicado: sem linhas e com a bipupilar e a linha média facial.</p>
       <label class="chk"><input type="checkbox" data-opt="marks" ${o.marks ? 'checked' : ''}> Incluir as restantes marcações (linha média dentária, plano oclusal, corredor bucal, proporções dentárias e perfil)</label>
       <label class="chk sub"><input type="checkbox" data-opt="sim" ${o.sim ? 'checked' : ''} ${o.marks ? '' : 'disabled'}> Incluir diapositivos de simulação (posição alvo sobre a foto)</label>
-      ${iniFor(s) ? `<label class="chk"><input type="checkbox" data-opt="ini" ${o.ini !== false ? 'checked' : ''}> Incluir as fotos iniciais lado a lado com as do planeamento</label>` : ''}
+      ${iniFor(s) ? `<label class="chk"><input type="checkbox" data-opt="ini" ${o.ini !== false ? 'checked' : ''}> Incluir as fotos iniciais lado a lado com as atuais</label>` : ''}
       <div class="brandup"><div class="bprev${S.settings.brand?.plate ? ' plate' : ''}">${brandLogo() ? `<img src="${brandLogo().logo}" alt="Logótipo da clínica">` : '<span class="small muted">Sem logótipo</span>'}</div>
         <div><b>Logótipo da clínica</b><p class="small muted" style="margin:4px 0 8px">Aparece na capa e no cabeçalho de cada página do PowerPoint e do PDF. Um PNG ou SVG com fundo transparente fica melhor.</p>
         <div class="acts" style="margin:0"><button data-blogo>${brandLogo() ? 'Trocar logótipo' : 'Carregar logótipo'}</button>${brandLogo() ? '<button data-blogorm>Remover</button>' : ''}</div>
@@ -3100,7 +3100,7 @@ function renderExportar() {
     $('[data-blogo]', el).onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/png,image/jpeg,image/webp,image/svg+xml'; f.onchange = async () => { if (!f.files[0]) return; try { S.settings.brand = await prepLogo(f.files[0]); saveSettings(); toast('Logótipo guardado', 'ok'); draw(); } catch (e) { console.error(e); toast('Não foi possível ler essa imagem', 'bad'); } }; f.click(); };
     $('[data-blogorm]', el)?.addEventListener('click', () => { delete S.settings.brand; saveSettings(); draw(); });
     $('[data-bplate]', el)?.addEventListener('change', e => { S.settings.brand.plate = e.target.checked; saveSettings(); draw(); });
-    const wrap = $('#slides'), K = { plain: '', ref: 'bipupilar + LM', lines: 'marcações', sim: 'simulação', cmp: 'inicial | planeamento', dsdface: 'atual | desenho · face', dsdcmp: 'atual | desenho · close-up' }, thumbs = [];
+    const wrap = $('#slides'), K = { plain: '', ref: 'bipupilar + LM', lines: 'marcações', sim: 'simulação', cmp: 'inicial | atual', dsdface: 'atual | desenho · face', dsdcmp: 'atual | desenho · close-up' }, thumbs = [];
     pages.forEach((it, n) => {
       const d = document.createElement('div'); d.className = 'sl'; d.title = 'Ampliar este diapositivo'; d.tabIndex = 0; d.setAttribute('role', 'button'); thumbs.push(d);
       d.onclick = () => slideFull(pages, n, s, o, thumbs); d.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); slideFull(pages, n, s, o, thumbs); } };
