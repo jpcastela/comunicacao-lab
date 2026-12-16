@@ -1,6 +1,6 @@
 // ProsthoPlan — corre inteiramente no navegador: as fotos e os casos ficam guardados apenas neste dispositivo.
 
-import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=82';
+import { GUIDE_PHOTOS, GUIDE_CRIT, guideArt } from './guide.js?v=83';
 
 // ================= utilitários =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -943,12 +943,12 @@ function drawDsd(ctx, s, lw, sel = null) {
 }
 // Biblioteca de dentes (texturas reais recortadas de fotografias; importada pelo utilizador e guardada só neste dispositivo):
 // { famílias: { A: { c|l|k|p: { tex: dataURL (mesial à esquerda), ar, uv } } } }
-const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=82';
+const TLIB_IMG = new Map(), GUM_TEX = 'lib/gengiva.webp?v=83';
 function tlibImg(url) { let im = TLIB_IMG.get(url); if (!im) { im = new Image(); im.onload = () => { if (S.step === 'proposta') { renderPView(); } }; im.src = url; TLIB_IMG.set(url, im); } return im.complete && im.naturalWidth ? im : null; }
 // biblioteca incluída na app (lib/dentes.json) + formas importadas pelo utilizador (S.settings.tlib)
 let TLIB_BUILTIN = null, ARCS = []; // ARCS: arcadas superiores reais completas (foto + posição de cada dente)
 const arcOf = d => d.arc === 'x' ? null : (ARCS.find(a => a.id === d.arc) || ARCS[0] || null);
-fetch('lib/dentes.json?v=82').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; ARCS = (j.arcos || []).map(a => ({ ...a, url: a.img + '?v=82' })); if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
+fetch('lib/dentes.json?v=83').then(r => r.json()).then(j => { TLIB_BUILTIN = j.familias || null; ARCS = (j.arcos || []).map(a => ({ ...a, url: a.img + '?v=83' })); if (S.step === 'proposta') { renderDsdCard(); renderPView(); } }).catch(() => {});
 const tlib = () => (TLIB_BUILTIN || S.settings.tlib) ? { ...(TLIB_BUILTIN || {}), ...(S.settings.tlib || {}) } : null;
 const tlibLoaded = () => [GUM_TEX].concat(ARCS.map(a => a.url), Object.values(tlib() || {}).flatMap(F => Object.values(F)).map(e => e.tex)).every(u => TLIB_IMG.get(u)?.complete);
 // carrega todas as texturas (antes de exportar e ao entrar na Proposta)
@@ -2614,7 +2614,7 @@ function renderPView(rows) {
   el.classList.toggle('min', PV.hide);
   const I = iniFor(s), nPairs = I ? ids.filter(x => iniPhoto(s, x)).length : 0, cmpOn = !!(I && nPairs && (PV.ini ?? true)), hasIni = !!iniPhoto(s, id);
   el.innerHTML = `<div class="pv-h"><b>Fotos</b>${crit ? `<span class="small muted">· ${esc(crit.crit)}</span>` : ''}
-    ${nPairs ? `<div class="seg pv-cmpseg" role="group" aria-label="Comparação com as fotos iniciais"><button data-pvc="0" class="${cmpOn ? '' : 'on'}" aria-pressed="${!cmpOn}">Atual</button><button data-pvc="1" class="${cmpOn ? 'on' : ''}" aria-pressed="${cmpOn}">⇆ Inicial vs planeamento</button></div>` : ''}
+    ${nPairs ? `<div class="seg pv-cmpseg" role="group" aria-label="Comparação com as fotos iniciais"><button data-pvc="0" class="${cmpOn ? '' : 'on'}" aria-pressed="${!cmpOn}">Atual</button><button data-pvc="1" class="${cmpOn ? 'on' : ''}" aria-pressed="${cmpOn}">⇆ Inicial vs atual</button></div>` : ''}
     <button class="ghost pv-tg" data-pva="hide" aria-expanded="${!PV.hide}">${PV.hide ? 'Mostrar' : 'Ocultar'}</button></div>
     <div class="pv-body"${PV.hide ? ' hidden' : ''}>
     <div class="pv-tabs" role="tablist">${ids.map(x => `<button role="tab" aria-selected="${x === id}" class="${x === id ? 'on' : ''}${cmpOn && iniPhoto(s, x) ? ' has-ini' : ''}" data-pvs="${x}" title="${esc(slotOf(x).t)}${iniPhoto(s, x) ? ' — tem foto inicial' : ''}"><span>${slotNum(x)}</span>${esc(shortT(x))}</button>`).join('')}</div>
